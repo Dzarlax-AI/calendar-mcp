@@ -34,7 +34,12 @@ func TestGoogleV2PreflightAndMutationDispatch(t *testing.T) {
 		{"create validation", "create", 500, 0, 1},
 		{"update read 404", "update", 404, 1, 1},
 		{"delete read 404", "delete", 404, 1, 1},
-		{"delete mutation 412", "delete-dispatched", 412, 1, 0},
+		// Google refused the mutation, so nothing changed and the guard can
+		// be released. Timeouts and server errors stay unknown.
+		{"delete mutation 412", "delete-dispatched", 412, 1, 1},
+		{"delete mutation 400", "delete-dispatched", 400, 1, 1},
+		{"delete mutation 408", "delete-dispatched", 408, 1, 0},
+		{"delete mutation 503", "delete-dispatched", 503, 1, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			requests := 0

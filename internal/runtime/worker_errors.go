@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"google.golang.org/api/googleapi"
+
 	"calendar-mcp/internal/calendar"
 	"calendar-mcp/internal/storage"
 	"calendar-mcp/internal/syncengine"
@@ -43,6 +45,10 @@ func workerErrorSummary(err error) string {
 		return ""
 	}
 	parts := []string{"code=" + syncengine.FailureCode(err)}
+	var failure *syncengine.Failure
+	if errors.As(err, &failure) && failure.Stage != "" {
+		parts = append(parts, "stage="+failure.Stage)
+	}
 	for _, known := range knownWorkerErrors {
 		if errors.Is(err, known) {
 			parts = append(parts, fmt.Sprintf("reason=%q", known.Error()))
@@ -52,6 +58,10 @@ func workerErrorSummary(err error) string {
 	var apiErr *calendar.APIError
 	if errors.As(err, &apiErr) {
 		parts = append(parts, "provider="+apiErr.Provider, "provider_code="+string(apiErr.Code))
+	}
+	var googleErr *googleapi.Error
+	if errors.As(err, &googleErr) {
+		parts = append(parts, fmt.Sprintf("http_status=%d", googleErr.Code))
 	}
 	var syncErr *calendar.EventSyncError
 	if errors.As(err, &syncErr) {

@@ -182,7 +182,7 @@ func (p *Provider) UpdateEventV2(ctx context.Context, request calendar.UpdateEve
 	}
 	updated, err := call.Context(ctx).Do()
 	if err != nil {
-		return nil, err
+		return nil, rejectedWrite(err)
 	}
 	result := fromGoogleEventV2(updated, request.Ref.CalendarID, eventTimeZone(existing.Start))
 	return &calendar.OperationResult{Status: "completed", Event: &result}, nil
@@ -224,7 +224,7 @@ func (p *Provider) DeleteEventV2(ctx context.Context, request calendar.DeleteEve
 		call.Header().Set("If-Match", request.ExpectedETag)
 	}
 	if err := call.Context(ctx).Do(); err != nil {
-		return nil, err
+		return nil, rejectedWrite(err)
 	}
 	return &calendar.OperationResult{Status: "completed"}, nil
 }
