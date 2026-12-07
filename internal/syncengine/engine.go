@@ -423,7 +423,9 @@ func (e *Engine) run(ctx context.Context, rule storage.Rule, dryRun bool, cached
 					}
 					outcome, err := target.DeleteEventV2(ctx, calendar.DeleteEventRequestV2{Ref: calendar.EventRef{CalendarID: targetCalendarID, EventID: copy.ID}, Scope: scopeFor(event), Notifications: calendar.NotificationsNone, ExpectedETag: etag, ExpectedSyncMarker: marker})
 					if err != nil {
-						return result, err
+						// A definitive no-dispatch returns the row to its
+						// pending_create intent and releases the reservation.
+						return result, e.reconcileNoDispatchMutation(ctx, mapping, pending, err)
 					}
 					if err = e.completeMappingDelete(ctx, pending, outcome); err != nil {
 						return result, err
@@ -527,6 +529,9 @@ func (e *Engine) run(ctx context.Context, rule storage.Rule, dryRun bool, cached
 					}
 					outcome, err := target.DeleteEventV2(ctx, calendar.DeleteEventRequestV2{Ref: calendar.EventRef{CalendarID: targetCalendarID, EventID: mapping.TargetEventID}, Scope: scopeFor(event), Notifications: calendar.NotificationsNone, ExpectedETag: etag, ExpectedSyncMarker: marker})
 					if err != nil {
+						if calendar.IsDefinitiveNoDispatch(err) {
+							return result, e.reconcileNoDispatchMutation(ctx, mapping, pending, err)
+						}
 						return result, fmt.Errorf("delete cancelled target event: %w", err)
 					}
 					if err := e.completeMappingDelete(ctx, pending, outcome); err != nil {
@@ -608,9 +613,15 @@ func (e *Engine) run(ctx context.Context, rule storage.Rule, dryRun bool, cached
 				if err != nil {
 					return result, err
 				}
+				intent := mapping
 				mapping = pending
 				outcome, err := target.UpdateEventV2(ctx, calendar.UpdateEventRequestV2{Ref: calendar.EventRef{CalendarID: targetCalendarID, EventID: created.ID}, Patch: mirrorPatch(event), Scope: scopeFor(event), Notifications: calendar.NotificationsNone, ExpectedETag: etag, ExpectedSyncMarker: marker})
 				if err != nil {
+					if calendar.IsDefinitiveNoDispatch(err) {
+						// Back to the pending_create intent; the next run finds
+						// the copy by its marker again.
+						return result, e.reconcileNoDispatchMutation(ctx, intent, pending, err)
+					}
 					return result, fmt.Errorf("update recovered standalone instance: %w", err)
 				}
 				if outcome == nil || outcome.Status != "completed" {
@@ -658,7 +669,7 @@ func (e *Engine) run(ctx context.Context, rule storage.Rule, dryRun bool, cached
 		}
 		outcome, err := target.UpdateEventV2(ctx, calendar.UpdateEventRequestV2{Ref: calendar.EventRef{CalendarID: targetCalendarID, EventID: mapping.TargetEventID}, Patch: mirrorMappedPatch(event, mapping.ContentHash, hash), Scope: scopeFor(event), Notifications: calendar.NotificationsNone, ExpectedETag: etag, ExpectedSyncMarker: marker})
 		if err != nil {
-			return result, e.reconcileNoDispatchUpdate(ctx, mapping, pending, err)
+			return result, e.reconcileNoDispatchMutation(ctx, mapping, pending, err)
 		}
 		mapping.ContentHash, mapping.LastSeenAt = hash, now
 		if err := e.completeMappingMutation(ctx, pending, mapping, outcome); err != nil {
