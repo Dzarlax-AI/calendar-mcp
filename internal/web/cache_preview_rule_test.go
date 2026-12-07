@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -46,5 +48,27 @@ func TestCreateCachePreviewRulePersistsModeButCannotEnable(t *testing.T) {
 	}
 	if err = s.SetRuleState(ctx, rules[0].ID, "enabled", nil, now); err == nil {
 		t.Fatal("enabled preview-only rule")
+	}
+}
+
+func TestCachedEnableRefusalSaysWhetherToRerunDryRun(t *testing.T) {
+	cases := []struct {
+		err    error
+		status string
+	}{
+		{storage.ErrCachePreviewStale, "preview_stale"},
+		{fmt.Errorf("enable: %w", storage.ErrCachePreviewStale), "preview_stale"},
+		{storage.ErrCacheExecutionIneligible, "cache_not_ready"},
+		{storage.ErrProjectionSnapshotUnavailable, "cache_not_ready"},
+		{errors.New("database is locked"), "cache_not_ready"},
+	}
+	for _, c := range cases {
+		if got := cachedEnableStatus(c.err); got != c.status {
+			t.Errorf("cachedEnableStatus(%v) = %q, want %q", c.err, got, c.status)
+		}
+	}
+	stale := flashMessage("preview_stale")
+	if stale == "" || stale == flashMessage("cache_not_ready") || !strings.Contains(stale, "dry run") {
+		t.Fatalf("stale preview message = %q", stale)
 	}
 }

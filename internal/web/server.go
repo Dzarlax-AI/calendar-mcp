@@ -657,12 +657,22 @@ func (s *Server) enableRule(w http.ResponseWriter, r *http.Request) {
 		log.Printf("enable sync rule: %v", err)
 		status := "invalid_rule"
 		if rule.SyncMode == "cached_instances" {
-			status = "cache_not_ready"
+			status = cachedEnableStatus(err)
 		}
 		http.Redirect(w, r, "/rules?status="+status, http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/rules?status=rule_enabled", http.StatusSeeOther)
+}
+
+// cachedEnableStatus tells the user what to do after a refused cached rule
+// enablement: a stale dry run needs a new dry run, anything else is a source
+// cache or destination problem that another dry run would not fix.
+func cachedEnableStatus(err error) string {
+	if errors.Is(err, storage.ErrCachePreviewStale) {
+		return "preview_stale"
+	}
+	return "cache_not_ready"
 }
 
 func (s *Server) pauseRule(w http.ResponseWriter, r *http.Request) {
@@ -787,6 +797,6 @@ func pageTitle(page string) string {
 	return titles[page]
 }
 func flashMessage(code string) string {
-	messages := map[string]string{"connected": "Connection verified and calendars discovered.", "connection_deleted": "Connection deleted.", "connection_in_use": "This connection is used by a sync rule and cannot be deleted.", "connection_delete_failed": "The connection could not be deleted.", "connection_failed": "The connection could not be saved.", "rule_created": "Rule saved paused and a dry run was queued.", "rule_enabled": "Rule enabled.", "run_queued": "Run queued.", "dry_run_required": "A successful dry run is required before enablement.", "cache_not_ready": "The source cache is not ready or the destination conflicts with another rule.", "oauth_start_failed": "Authorization could not be started. Try again.", "oauth_rejected": "The provider rejected the authorization request.", "oauth_failed": "Authorization could not be completed. Start the connection again.", "verification_failed": "Credentials were accepted but calendar access could not be verified.", "invalid_rule": "The sync rule settings are invalid.", "queue_failed": "The rule was saved, but its dry run could not be queued."}
+	messages := map[string]string{"connected": "Connection verified and calendars discovered.", "connection_deleted": "Connection deleted.", "connection_in_use": "This connection is used by a sync rule and cannot be deleted.", "connection_delete_failed": "The connection could not be deleted.", "connection_failed": "The connection could not be saved.", "rule_created": "Rule saved paused and a dry run was queued.", "rule_enabled": "Rule enabled.", "run_queued": "Run queued.", "dry_run_required": "A successful dry run is required before enablement.", "cache_not_ready": "The source cache is not ready, or the destination conflicts with another rule. Wait for the source calendar to sync and check the destination calendar.", "preview_stale": "The source calendar changed or the dry run expired since it ran. Run a new dry run, review it, then enable.", "oauth_start_failed": "Authorization could not be started. Try again.", "oauth_rejected": "The provider rejected the authorization request.", "oauth_failed": "Authorization could not be completed. Start the connection again.", "verification_failed": "Credentials were accepted but calendar access could not be verified.", "invalid_rule": "The sync rule settings are invalid.", "queue_failed": "The rule was saved, but its dry run could not be queued."}
 	return messages[code]
 }

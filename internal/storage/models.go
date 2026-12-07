@@ -62,12 +62,16 @@ type Run struct {
 
 // SyncRunPreview contains bounded private details for a completed dry run.
 type SyncRunPreview struct {
-	Entries           []SyncRunPreviewEntry `json:"entries"`
-	Total             int                   `json:"total"`
-	Truncated         bool                  `json:"truncated"`
-	SourceRevision    int64                 `json:"source_revision,omitempty"`
-	RuleConfigVersion int64                 `json:"rule_config_version,omitempty"`
-	TargetStatus      string                `json:"target_status,omitempty"`
+	Entries        []SyncRunPreviewEntry `json:"entries"`
+	Total          int                   `json:"total"`
+	Truncated      bool                  `json:"truncated"`
+	SourceRevision int64                 `json:"source_revision,omitempty"`
+	// SourceDigest is the content digest of the source snapshot the preview
+	// read. It lets enablement accept a later revision whose content is
+	// unchanged; previews without one require the exact revision.
+	SourceDigest      string `json:"source_digest,omitempty"`
+	RuleConfigVersion int64  `json:"rule_config_version,omitempty"`
+	TargetStatus      string `json:"target_status,omitempty"`
 }
 
 // SyncRunPreviewEntry describes a single estimated sync action.

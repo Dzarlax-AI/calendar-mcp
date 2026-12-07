@@ -5,8 +5,40 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 )
+
+// ErrCachePreviewStale reports that the latest dry run no longer describes
+// what enabling the rule would do: it expired, predates the current rule
+// configuration, or read source content that has since changed. Running a new
+// dry run resolves it. It wraps ErrCacheExecutionIneligible.
+var ErrCachePreviewStale = fmt.Errorf("%w: dry run preview is stale", ErrCacheExecutionIneligible)
+
+// previewAuthorizesSource reports whether a preview built from one source
+// snapshot still describes the current one. The exact revision always
+// matches. A later revision matches only when the preview recorded a content
+// digest and the current snapshot's content digest is identical: the source
+// poller publishes a new revision on every successful poll (new cursor and
+// completion time) even when no event changed, so revision equality alone
+// would make a preview useless within about a minute. Equal digests mean
+// equal events, private copy provenance, removal journal and time zone, so
+// the copy candidates and removals are exactly those the preview was built
+// from. Revisions only grow, so an older current revision never matches.
+func previewAuthorizesSource(preview SyncRunPreview, projection SourceProjectionForCopy) bool {
+	current := projection.Snapshot.Revision
+	if preview.SourceRevision < 1 || current < 1 {
+		return false
+	}
+	if preview.SourceRevision == current {
+		return true
+	}
+	if preview.SourceDigest == "" || preview.SourceRevision > current {
+		return false
+	}
+	digest, err := projectionContentDigest(projection.Snapshot.Timezone, projection.Events, projection.Observations)
+	return err == nil && digest == preview.SourceDigest
+}
 
 // EnableCachedRuleIfReady checks the current verified source and destination
 // eligibility under the rule graph and source locks. Provider ownership is
@@ -83,21 +115,27 @@ func (s *Store) EnableCachedRuleIfReady(ctx context.Context, id string, now time
 	var ciphertext []byte
 	err = tx.QueryRowContext(ctx, s.query(`SELECT r.id,p.expires_at,p.payload FROM sync_runs r JOIN sync_run_previews p ON p.run_id=r.id WHERE r.rule_id=? AND r.dry_run=? AND r.outcome=? ORDER BY r.finished_at DESC,r.id DESC LIMIT 1`), id, true, "succeeded").Scan(&runID, &expires, &ciphertext)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ErrCacheExecutionIneligible
+		return ErrCachePreviewStale
 	}
 	if err != nil {
 		return err
 	}
-	if s.artifactCipher == nil || !checked.Before(expires) || len(ciphertext) == 0 {
+	if s.artifactCipher == nil || len(ciphertext) == 0 {
 		return ErrCacheExecutionIneligible
+	}
+	if !checked.Before(expires) {
+		return ErrCachePreviewStale
 	}
 	plain, err := s.artifactCipher.Decrypt(ciphertext, []byte("calendar-sync-preview\x00"+runID))
 	if err != nil {
 		return ErrCacheExecutionIneligible
 	}
 	var preview SyncRunPreview
-	if err = json.Unmarshal(plain, &preview); err != nil || preview.RuleConfigVersion != version || preview.SourceRevision != projection.Snapshot.Revision || preview.TargetStatus != "not_checked" {
+	if err = json.Unmarshal(plain, &preview); err != nil || preview.TargetStatus != "not_checked" {
 		return ErrCacheExecutionIneligible
+	}
+	if preview.RuleConfigVersion != version || !previewAuthorizesSource(preview, projection) {
+		return ErrCachePreviewStale
 	}
 	checked = now.Add(time.Since(started))
 	if _, err = s.getSourceProjectionForCopy(ctx, tx, source, checked.AddDate(0, 0, -lookback), checked.AddDate(0, 0, lookahead), checked, maxAge); err != nil {
