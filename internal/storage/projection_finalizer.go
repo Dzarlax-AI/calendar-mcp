@@ -15,6 +15,14 @@ import (
 
 var errProjectionWriterBarrierUnavailable = errors.New("projection writer barrier is unavailable")
 
+// Distinct, static finalization refusals. They wrap ErrProjectionPageStage so
+// callers keep matching it, while logs can tell the common causes apart.
+var (
+	errProjectionSnapshotTooLarge       = fmt.Errorf("%w: snapshot payload exceeds limit", ErrProjectionPageStage)
+	errProjectionBaseJournalUnavailable = fmt.Errorf("%w: base removal journal is unreadable or over limit", ErrProjectionPageStage)
+	errProjectionJournalTooLarge        = fmt.Errorf("%w: removal journal exceeds limit", ErrProjectionPageStage)
+)
+
 // finalizeProjection is deliberately disabled: no runtime path may publish a
 // verified snapshot until all provider and cache writers, including old
 // processes, are fenced by an independently established rollout barrier.
@@ -49,7 +57,7 @@ func (s *Store) finalizeProjectionTxWithClock(ctx context.Context, tx *sql.Tx, s
 	}
 	payload, err := encodeProjectionSnapshotPayload(candidate.events, state.CalendarID)
 	if err != nil || len(payload) > maxProjectionSnapshotBytes {
-		return 0, ErrProjectionPageStage
+		return 0, errProjectionSnapshotTooLarge
 	}
 	// Retain every distinct observation. Exact repetitions add no new evidence;
 	// an upsert alone must never erase a cancellation while a delete is in flight.
@@ -59,7 +67,7 @@ func (s *Store) finalizeProjectionTxWithClock(ctx context.Context, tx *sql.Tx, s
 		var verified bool
 		err = tx.QueryRowContext(ctx, s.query(`SELECT p.observations,s.verified FROM projection_revision_provenance p JOIN projection_snapshots s ON s.calendar_id=p.calendar_id AND s.revision=p.revision WHERE p.calendar_id=? AND p.revision=?`), state.CalendarID, candidate.input.BaseRevision).Scan(&previous, &verified)
 		if err != nil || !verified || len(previous) == 0 || len(previous) > maxProjectionObservationBytes {
-			return 0, ErrProjectionPageStage
+			return 0, errProjectionBaseJournalUnavailable
 		}
 		var retained []calendarprojection.RemovalObservation
 		if err = json.Unmarshal(previous, &retained); err != nil {
@@ -76,11 +84,12 @@ func (s *Store) finalizeProjectionTxWithClock(ctx context.Context, tx *sql.Tx, s
 	if err != nil {
 		return 0, ErrProjectionPageStage
 	}
+	allRemovals = pruneProjectionObservations(allRemovals, candidate.input.WindowStart, candidate.input.WindowEnd)
 	observations, err := json.Marshal(allRemovals)
 	if err != nil || len(observations) > maxProjectionObservationBytes {
-		return 0, ErrProjectionPageStage
+		return 0, errProjectionJournalTooLarge
 	}
-	if err = s.releaseRetainedSourceCapacityTx(ctx, tx, state.CalendarID, candidate.input.BaseRevision, allRemovals); err != nil {
+	if err = s.releaseRetainedSourceCapacityTx(ctx, tx, state.CalendarID, candidate.input.BaseRevision, allRemovals, candidate.input.WindowStart, candidate.input.WindowEnd); err != nil {
 		return 0, fmt.Errorf("release old source capacity: %w", err)
 	}
 	var count int64
