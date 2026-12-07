@@ -6,12 +6,12 @@ Unified Calendar MCP server (Go + mcp-go). Aggregates Google Calendar, Microsoft
 
 ```bash
 go build -o server ./cmd/server       # Build
-go test -race -count=1 ./...          # Tests (no test files yet, but CI runs this)
+go test -race -count=1 ./...          # Tests (CI runs this)
 go vet ./...                          # Lint
 API_KEY=test ./server                 # Run locally (add provider env vars as needed)
 ```
 
-Go version: 1.25 (from go.mod)
+Go version: 1.27.4 (from go.mod; keep the Dockerfile builder image in step)
 
 ## Architecture
 
@@ -77,5 +77,5 @@ Providers initialize only if their credentials are set. No credentials = provide
 
 Docker image built via GitHub Actions → `ghcr.io/dzarlax-ai/calendar-mcp:latest`
 Deploy config: `personal_ai_stack/deploy/calendar-mcp/`
-Route: `mcp.dzarlax.dev/calendar` (Traefik path rewrite → /mcp)
+Routes: `calendar.dzarlax.dev/mcp` (MCP, API key), `calendar.dzarlax.dev` (UI behind Cloudflare Access forward auth). The old `mcp.dzarlax.dev/calendar` rewrite to `/mcp/compat` has returned 404 since #59.
 Health check: `GET /health`
