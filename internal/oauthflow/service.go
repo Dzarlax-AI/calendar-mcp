@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -145,8 +146,20 @@ func (s *Service) CompleteWithTarget(ctx context.Context, provider, state, code 
 	return Completion{Token: token, ReturnPath: attempt.ReturnPath, ConnectionID: attempt.ConnectionID, Mode: attempt.Mode}, nil
 }
 
+// validReturnPath accepts only a same-origin absolute path. Browsers strip
+// tabs and newlines and treat backslashes as slashes, so any control
+// character, space or backslash could turn "/\t/host" into "//host".
 func validReturnPath(path string) bool {
-	return len(path) > 0 && path[0] == '/' && (len(path) == 1 || (path[1] != '/' && path[1] != '\\')) && !strings.ContainsAny(path, "\r\n")
+	if len(path) == 0 || path[0] != '/' || strings.HasPrefix(path, "//") {
+		return false
+	}
+	for _, r := range path {
+		if r <= ' ' || r == 0x7f || r == '\\' {
+			return false
+		}
+	}
+	parsed, err := url.Parse(path)
+	return err == nil && parsed.Scheme == "" && parsed.Host == "" && parsed.User == nil
 }
 
 func stateHash(state string) string {

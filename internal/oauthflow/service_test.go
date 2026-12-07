@@ -139,3 +139,16 @@ func TestConfigProviderIncludesAuthorizationOptions(t *testing.T) {
 		t.Fatalf("prompt = %q", got)
 	}
 }
+
+func TestValidReturnPathRejectsBrowserNormalizedHosts(t *testing.T) {
+	for _, path := range []string{"/connections", "/", "/connections?tab=calendars", "/app/rules"} {
+		if !validReturnPath(path) {
+			t.Errorf("rejected %q", path)
+		}
+	}
+	for _, path := range []string{"", "connections", "//evil.example", "/\\evil.example", "/\t/evil.example", "/\n/evil.example", "/\r/evil.example", "/ /evil.example", "/\x00x", "/\x7fx", "/a\\b", "https://evil.example"} {
+		if validReturnPath(path) {
+			t.Errorf("accepted %q", path)
+		}
+	}
+}

@@ -398,9 +398,6 @@ func (e *Engine) run(ctx context.Context, rule storage.Rule, dryRun bool, cached
 				return result, ErrPendingCreateUnresolved
 			}
 			if event.Status == "cancelled" {
-				if _, _, err := cacheTargetConditions(mapping); err != nil {
-					return result, err
-				}
 				lookup, ok := targetProvider.(calendar.SyncMarkerLookupProvider)
 				if !ok {
 					return result, errors.New("target provider cannot recover a pending standalone instance")
@@ -409,14 +406,22 @@ func (e *Engine) run(ctx context.Context, rule storage.Rule, dryRun bool, cached
 				if err != nil {
 					return result, fmt.Errorf("recover cancelled standalone instance: %w", err)
 				}
+				// The pending intent never held the copy's ETag; ownership is
+				// proven by the marker on the copy that was found instead.
 				if copy != nil {
+					// Pass the verified copy's version and marker so a copy edited
+					// or disowned after the lookup is not deleted.
+					etag, marker, err := recoveredTargetConditions(mapping, copy, rule.ID, event.ID)
+					if err != nil {
+						return result, err
+					}
 					result.Deleted++
 					previewAction(result.Preview, previewEvent, "delete", "cancelled_recovered_copy", "found")
 					pending, err := e.beginMappingMutation(ctx, mapping, "pending_delete", copy.ID)
 					if err != nil {
 						return result, err
 					}
-					outcome, err := target.DeleteEventV2(ctx, calendar.DeleteEventRequestV2{Ref: calendar.EventRef{CalendarID: targetCalendarID, EventID: copy.ID}, Scope: scopeFor(event), Notifications: calendar.NotificationsNone})
+					outcome, err := target.DeleteEventV2(ctx, calendar.DeleteEventRequestV2{Ref: calendar.EventRef{CalendarID: targetCalendarID, EventID: copy.ID}, Scope: scopeFor(event), Notifications: calendar.NotificationsNone, ExpectedETag: etag, ExpectedSyncMarker: marker})
 					if err != nil {
 						return result, err
 					}
@@ -595,7 +600,7 @@ func (e *Engine) run(ctx context.Context, rule storage.Rule, dryRun bool, cached
 				// Any recovered copy may predate a source edit. Update it through
 				// the no-attendee guard before recording the new content hash.
 				result.Updated++
-				etag, marker, err := cacheTargetConditions(mapping)
+				etag, marker, err := recoveredTargetConditions(mapping, created, rule.ID, event.ID)
 				if err != nil {
 					return result, err
 				}

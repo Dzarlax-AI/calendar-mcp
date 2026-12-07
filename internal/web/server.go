@@ -169,8 +169,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /diagnostics", s.protected(s.spaPage("diagnostics")))
 	mux.Handle("POST /settings/calendar-display", noStore(s.protected(s.mutating(http.HandlerFunc(s.setCalendarDisplay)))))
 	mux.Handle("POST /settings/mcp-key/reveal", noStore(s.protected(s.mutating(http.HandlerFunc(s.revealMCPKey)))))
-	mux.Handle("GET /oauth/{provider}/start", s.protected(http.HandlerFunc(s.oauthStart)))
-	mux.Handle("GET /connections/{id}/oauth/{provider}/start", s.protected(http.HandlerFunc(s.oauthStart)))
+	// OAuth starts are POST forms: a cross-site GET must not be able to begin
+	// an authorization that the callback would then attach to this account.
+	mux.Handle("POST /oauth/{provider}/start", noStore(s.protected(s.mutating(http.HandlerFunc(s.oauthStart)))))
+	mux.Handle("POST /connections/{id}/oauth/{provider}/start", noStore(s.protected(s.mutating(http.HandlerFunc(s.oauthStart)))))
 	mux.Handle("POST /connections/apple", s.protected(s.mutating(http.HandlerFunc(s.connectApple))))
 	mux.Handle("POST /connections/{id}/delete", s.protected(s.mutating(http.HandlerFunc(s.deleteConnection))))
 	mux.Handle("POST /connections/calendars/{id}/selection", s.protected(s.mutating(http.HandlerFunc(s.setCalendarSelection))))
@@ -293,7 +295,9 @@ func (s *Server) spaPage(fallbackPage string) http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+		// OAuth start forms POST to this origin and are redirected to the
+		// provider; Chromium and Safari apply form-action to that redirect.
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self' "+oauthFormActionSources+"; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		_, _ = w.Write(index)
 	})
@@ -425,21 +429,21 @@ func (s *Server) oauthStart(w http.ResponseWriter, r *http.Request) {
 	var start oauthflow.Start
 	var err error
 	if connectionID == "" {
-		start, err = s.oauth.Begin(r.Context(), provider, r.URL.Query().Get("return"))
+		start, err = s.oauth.Begin(r.Context(), provider, r.FormValue("return"))
 	} else {
 		connection, loadErr := s.store.ConnectionByID(r.Context(), connectionID)
 		if loadErr != nil || connection.Provider != provider || provider == "apple" {
 			http.Error(w, "Connection not found", http.StatusNotFound)
 			return
 		}
-		start, err = s.oauth.BeginReconnect(r.Context(), provider, connectionID, r.URL.Query().Get("return"))
+		start, err = s.oauth.BeginReconnect(r.Context(), provider, connectionID, r.FormValue("return"))
 	}
 	if err != nil {
 		log.Printf("start %s OAuth: %v", provider, err)
 		http.Redirect(w, r, "/connections?status=oauth_start_failed", http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, start.AuthorizationURL, http.StatusFound)
+	http.Redirect(w, r, start.AuthorizationURL, http.StatusSeeOther)
 }
 
 func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
@@ -721,6 +725,10 @@ func (s *Server) uiProtected(next http.Handler) http.Handler {
 func (s *Server) unauthenticated(r *http.Request) bool {
 	return (s.config.TrustForwardAuth && r.Header.Get("X-authentik-username") == "") || (!s.config.TrustForwardAuth && !s.config.AllowUnauthenticated)
 }
+
+// oauthFormActionSources are the provider authorization origins an OAuth start
+// form may be redirected to.
+const oauthFormActionSources = "https://accounts.google.com https://login.microsoftonline.com"
 
 func (s *Server) mutating(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

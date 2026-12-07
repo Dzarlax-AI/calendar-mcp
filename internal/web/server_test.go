@@ -428,3 +428,59 @@ func TestSyncControlRoutesRequireAuthenticationAndCSRF(t *testing.T) {
 		}
 	}
 }
+
+func TestOAuthStartRequiresPostOriginAndCSRF(t *testing.T) {
+	handler := newTestHandler(t, true, false)
+	for _, path := range []string{"/oauth/google/start", "/connections/synthetic/oauth/google/start"} {
+		t.Run(path+"/get", func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "https://calendar.example"+path+"?return=/connections", nil)
+			req.Header.Set("X-authentik-username", "synthetic")
+			res := httptest.NewRecorder()
+			handler.ServeHTTP(res, req)
+			if res.Code == http.StatusFound || res.Code == http.StatusSeeOther {
+				t.Fatalf("GET started OAuth: %d %s", res.Code, res.Header().Get("Location"))
+			}
+		})
+		for _, tc := range []struct {
+			name, identity, origin, token string
+			want                          int
+		}{
+			{"anonymous", "", "https://calendar.example", "token", http.StatusUnauthorized},
+			{"cross origin", "synthetic", "https://evil.example", "token", http.StatusForbidden},
+			{"missing csrf", "synthetic", "https://calendar.example", "wrong", http.StatusForbidden},
+		} {
+			t.Run(path+"/"+tc.name, func(t *testing.T) {
+				form := url.Values{"csrf_token": {tc.token}, "return": {"/connections"}}
+				req := httptest.NewRequest(http.MethodPost, "https://calendar.example"+path, strings.NewReader(form.Encode()))
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				req.Header.Set("Origin", tc.origin)
+				if tc.identity != "" {
+					req.Header.Set("X-authentik-username", tc.identity)
+				}
+				req.AddCookie(&http.Cookie{Name: "calendar_csrf", Value: "token"})
+				res := httptest.NewRecorder()
+				handler.ServeHTTP(res, req)
+				if res.Code != tc.want {
+					t.Fatalf("status %d want %d", res.Code, tc.want)
+				}
+			})
+		}
+	}
+}
+
+func TestSPAFormActionAllowsOAuthProviderRedirects(t *testing.T) {
+	handler := newTestHandler(t, true, false)
+	req := httptest.NewRequest(http.MethodGet, "https://calendar.example/connections", nil)
+	req.Header.Set("X-authentik-username", "synthetic")
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	policy := res.Header().Get("Content-Security-Policy")
+	if res.Code != http.StatusOK || policy == "" {
+		t.Skipf("SPA shell not served in this build: status %d", res.Code)
+	}
+	for _, origin := range []string{"https://accounts.google.com", "https://login.microsoftonline.com"} {
+		if !strings.Contains(policy, "form-action 'self' ") || !strings.Contains(policy, origin) {
+			t.Fatalf("form-action does not allow %s: %q", origin, policy)
+		}
+	}
+}

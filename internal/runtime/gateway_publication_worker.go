@@ -80,7 +80,7 @@ func runGatewayPublication(ctx context.Context, store *storage.Store, factory pr
 				if !errors.Is(done.err, storage.ErrAuthorityChanged) {
 					delay = gatewayPublicationRetry
 					if ctx.Err() == nil {
-						log.Print("gateway event snapshot refresh failed")
+						log.Printf("gateway event snapshot refresh failed: %s", workerErrorSummary(done.err))
 					}
 				}
 				retryAt[done.id] = time.Now().Add(delay)

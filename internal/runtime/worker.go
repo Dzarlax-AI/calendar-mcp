@@ -124,7 +124,7 @@ func Worker(ctx context.Context) error {
 	}
 	log.Println("calendar worker ready")
 	if err := runWorkerCycleWithConfig(waitCtx, store, factory, cfg, time.Now().UTC()); err != nil {
-		log.Printf("calendar worker cycle failed: category=%T", err)
+		log.Printf("calendar worker cycle failed: %s", workerErrorSummary(err))
 	}
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
@@ -132,7 +132,7 @@ func Worker(ctx context.Context) error {
 		select {
 		case <-ticker.C:
 			if err := runWorkerCycleWithConfig(waitCtx, store, factory, cfg, time.Now().UTC()); err != nil {
-				log.Printf("calendar worker cycle failed: category=%T", err)
+				log.Printf("calendar worker cycle failed: %s", workerErrorSummary(err))
 			}
 		case <-waitCtx.Done():
 			return nil
@@ -195,7 +195,7 @@ func runWorkerCycleWithConfig(ctx context.Context, store *storage.Store, factory
 			return nil
 		}
 		if err := executeJob(ctx, store, factory, *job, now); err != nil {
-			log.Printf("calendar sync job failed: job_id=%s category=%T", job.ID, err)
+			log.Printf("calendar sync job failed: job_id=%s %s", job.ID, workerErrorSummary(err))
 		}
 	}
 }
