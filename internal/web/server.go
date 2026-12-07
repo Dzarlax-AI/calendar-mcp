@@ -295,7 +295,9 @@ func (s *Server) spaPage(fallbackPage string) http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+		// OAuth start forms POST to this origin and are redirected to the
+		// provider; Chromium and Safari apply form-action to that redirect.
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self' "+oauthFormActionSources+"; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		_, _ = w.Write(index)
 	})
@@ -723,6 +725,10 @@ func (s *Server) uiProtected(next http.Handler) http.Handler {
 func (s *Server) unauthenticated(r *http.Request) bool {
 	return (s.config.TrustForwardAuth && r.Header.Get("X-authentik-username") == "") || (!s.config.TrustForwardAuth && !s.config.AllowUnauthenticated)
 }
+
+// oauthFormActionSources are the provider authorization origins an OAuth start
+// form may be redirected to.
+const oauthFormActionSources = "https://accounts.google.com https://login.microsoftonline.com"
 
 func (s *Server) mutating(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

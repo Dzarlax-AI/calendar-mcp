@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -335,7 +336,9 @@ func (p *Provider) DeleteEventV2(ctx context.Context, request calendar.DeleteEve
 		return nil, calendar.DefinitiveNoDispatch(invalidApple(err))
 	}
 	if request.Scope == calendar.ScopeSeries {
-		object, notFound, malformed, _, err := p.fetchEventSyncObject(ctx, path, "")
+		// Escape like RemoveAll does, so "#" or "%" in a decoded path reach
+		// the same resource that will be deleted.
+		object, notFound, malformed, _, err := p.fetchEventSyncObject(ctx, (&url.URL{Path: path}).EscapedPath(), "")
 		if err != nil {
 			return nil, calendar.DefinitiveNoDispatch(err)
 		}

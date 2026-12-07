@@ -467,3 +467,20 @@ func TestOAuthStartRequiresPostOriginAndCSRF(t *testing.T) {
 		}
 	}
 }
+
+func TestSPAFormActionAllowsOAuthProviderRedirects(t *testing.T) {
+	handler := newTestHandler(t, true, false)
+	req := httptest.NewRequest(http.MethodGet, "https://calendar.example/connections", nil)
+	req.Header.Set("X-authentik-username", "synthetic")
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	policy := res.Header().Get("Content-Security-Policy")
+	if res.Code != http.StatusOK || policy == "" {
+		t.Skipf("SPA shell not served in this build: status %d", res.Code)
+	}
+	for _, origin := range []string{"https://accounts.google.com", "https://login.microsoftonline.com"} {
+		if !strings.Contains(policy, "form-action 'self' ") || !strings.Contains(policy, origin) {
+			t.Fatalf("form-action does not allow %s: %q", origin, policy)
+		}
+	}
+}

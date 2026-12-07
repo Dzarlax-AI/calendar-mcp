@@ -70,3 +70,28 @@ func TestAppleV2RefusesMutationsOfScheduledEvents(t *testing.T) {
 		})
 	}
 }
+
+func TestAppleV2SeriesDeleteReadsEscapedPath(t *testing.T) {
+	var gotGet, gotDelete string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			gotGet = r.URL.EscapedPath()
+			w.Header().Set("Content-Type", "text/calendar")
+			_, _ = w.Write([]byte(eventObject("team")))
+		case http.MethodDelete:
+			gotDelete = r.URL.EscapedPath()
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	defer server.Close()
+	ref := calendar.EventRef{CalendarID: "/calendar/", EventID: "/calendar/team#1.ics"}
+	if _, err := eventSyncProvider(t, server).DeleteEventV2(t.Context(), calendar.DeleteEventRequestV2{Ref: ref, Scope: calendar.ScopeSeries}); err != nil {
+		t.Fatal(err)
+	}
+	if gotGet != "/calendar/team%231.ics" || gotGet != gotDelete {
+		t.Fatalf("GET %q, DELETE %q", gotGet, gotDelete)
+	}
+}
