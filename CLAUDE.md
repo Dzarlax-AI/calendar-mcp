@@ -77,5 +77,5 @@ Providers initialize only if their credentials are set. No credentials = provide
 
 Docker image built via GitHub Actions → `ghcr.io/dzarlax-ai/calendar-mcp:latest`
 Deploy config: `personal_ai_stack/deploy/calendar-mcp/`
-Routes: `calendar.dzarlax.dev/mcp` (MCP, API key), `calendar.dzarlax.dev` (UI behind Cloudflare Access forward auth). The old `mcp.dzarlax.dev/calendar` rewrite to `/mcp/compat` has returned 404 since #59.
+Routes: clients reach the calendar through the MCP Gateway (`mcp.dzarlax.dev/gateway/mcp`), whose `calendar` upstream is `calendar.dzarlax.dev/mcp` (API key). The UI is `calendar.dzarlax.dev` behind Cloudflare Access forward auth. The leftover `mcp.dzarlax.dev/calendar` Traefik rewrite (to `/mcp/compat`) is unused and returns 404 since #59.
 Health check: `GET /health`
