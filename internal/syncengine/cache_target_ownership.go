@@ -22,6 +22,23 @@ func cacheTargetConditions(m storage.Mapping) (string, *calendar.SyncMarker, err
 	return m.TargetETag, &calendar.SyncMarker{RuleID: m.RuleID, SourceEventID: m.SourceEventID}, nil
 }
 
+// recoveredTargetConditions returns the update preconditions for a copy that
+// was found by its sync marker while recovering a create. A pending_create
+// intent is written before the provider call, so it never holds the copy's
+// ETag; the verified copy itself supplies it.
+func recoveredTargetConditions(m storage.Mapping, found *calendar.EventV2, ruleID, sourceID string) (string, *calendar.SyncMarker, error) {
+	if m.ObjectKind != "cache_instance" {
+		return "", nil, nil
+	}
+	if m.ReconciliationState == "pending_create" && m.TargetETag == "" {
+		if !verifiedCacheTarget(found, "", ruleID, sourceID) {
+			return "", nil, ErrCacheTargetUnverified
+		}
+		return found.ETag, &calendar.SyncMarker{RuleID: ruleID, SourceEventID: sourceID}, nil
+	}
+	return cacheTargetConditions(m)
+}
+
 func verifiedCacheTarget(event *calendar.EventV2, targetID, ruleID, sourceID string) bool {
 	if event == nil || event.ID == "" || targetID != "" && event.ID != targetID || event.ETag == "" || event.Google == nil || event.Google.PrivateProperties == nil {
 		return false

@@ -398,9 +398,6 @@ func (e *Engine) run(ctx context.Context, rule storage.Rule, dryRun bool, cached
 				return result, ErrPendingCreateUnresolved
 			}
 			if event.Status == "cancelled" {
-				if _, _, err := cacheTargetConditions(mapping); err != nil {
-					return result, err
-				}
 				lookup, ok := targetProvider.(calendar.SyncMarkerLookupProvider)
 				if !ok {
 					return result, errors.New("target provider cannot recover a pending standalone instance")
@@ -408,6 +405,11 @@ func (e *Engine) run(ctx context.Context, rule storage.Rule, dryRun bool, cached
 				copy, err := lookup.FindEventBySyncMarkerV2(ctx, targetCalendarID, rule.ID, event.ID)
 				if err != nil {
 					return result, fmt.Errorf("recover cancelled standalone instance: %w", err)
+				}
+				// The pending intent never held the copy's ETag; ownership is
+				// proven by the marker on the copy that was found instead.
+				if copy != nil && mapping.ObjectKind == "cache_instance" && !verifiedCacheTarget(copy, "", rule.ID, event.ID) {
+					return result, ErrCacheTargetUnverified
 				}
 				if copy != nil {
 					result.Deleted++
@@ -595,7 +597,7 @@ func (e *Engine) run(ctx context.Context, rule storage.Rule, dryRun bool, cached
 				// Any recovered copy may predate a source edit. Update it through
 				// the no-attendee guard before recording the new content hash.
 				result.Updated++
-				etag, marker, err := cacheTargetConditions(mapping)
+				etag, marker, err := recoveredTargetConditions(mapping, created, rule.ID, event.ID)
 				if err != nil {
 					return result, err
 				}
