@@ -14,15 +14,19 @@ import (
 // 400 badRequest, so every copy update failed. Empty means "default": the
 // field must be left out of the full-resource update instead.
 func TestGoogleUpdateOmitsEmptyDefaultableFields(t *testing.T) {
+	field := func(present, null bool, value string) calendar.PatchField[string] {
+		return calendar.PatchField[string]{Present: present, Null: null, Value: value}
+	}
 	for _, tc := range []struct {
-		name  string
-		patch calendar.PatchField[string]
-		want  any
+		name                     string
+		visibility, transparency calendar.PatchField[string]
+		color                    calendar.PatchField[string]
+		want                     map[string]any // nil value: field must be absent
 	}{
-		{"empty", calendar.PatchField[string]{Present: true}, nil},
-		{"null", calendar.PatchField[string]{Present: true, Null: true}, nil},
-		{"value", calendar.PatchField[string]{Present: true, Value: "private"}, "private"},
-		{"absent keeps existing", calendar.PatchField[string]{}, "confidential"},
+		{"empty", field(true, false, ""), field(true, false, ""), field(true, false, ""), map[string]any{"visibility": nil, "transparency": nil, "colorId": nil}},
+		{"null", field(true, true, ""), field(true, true, ""), field(true, true, ""), map[string]any{"visibility": nil, "transparency": nil, "colorId": nil}},
+		{"value", field(true, false, "private"), field(true, false, "opaque"), field(true, false, "6"), map[string]any{"visibility": "private", "transparency": "opaque", "colorId": "6"}},
+		{"absent keeps existing", field(false, false, ""), field(false, false, ""), field(false, false, ""), map[string]any{"visibility": "confidential", "transparency": "transparent", "colorId": "5"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var sent map[string]any
@@ -39,25 +43,21 @@ func TestGoogleUpdateOmitsEmptyDefaultableFields(t *testing.T) {
 				_, _ = io.WriteString(w, `{"id":"event","etag":"\"v2\"","start":{"date":"2026-11-05"},"end":{"date":"2026-11-06"}}`)
 			})
 			defer closeServer()
-			transparency := tc.patch
-			if transparency.Present && !transparency.Null && transparency.Value != "" {
-				transparency.Value = "opaque"
-			}
-			patch := calendar.EventPatchV2{Visibility: tc.patch, Transparency: transparency, ColorID: tc.patch}
+			patch := calendar.EventPatchV2{Visibility: tc.visibility, Transparency: tc.transparency, ColorID: tc.color}
 			if _, err := p.UpdateEventV2(t.Context(), calendar.UpdateEventRequestV2{Ref: calendar.EventRef{CalendarID: "primary", EventID: "event"}, Scope: calendar.ScopeSeries, Notifications: calendar.NotificationsNone, RequireNoAttendees: true, Patch: patch}); err != nil {
 				t.Fatal(err)
 			}
-			for _, field := range []string{"visibility", "transparency", "colorId"} {
-				value, ok := sent[field]
-				if ok && value == "" {
-					t.Fatalf("%s sent as an empty string", field)
+			for name, want := range tc.want {
+				got, ok := sent[name]
+				if want == nil {
+					if ok {
+						t.Fatalf("%s sent as %#v, want it left out", name, got)
+					}
+					continue
 				}
-				if ok && value == nil {
-					t.Fatalf("%s sent as null", field)
+				if got != want {
+					t.Fatalf("%s = %#v, want %#v", name, got, want)
 				}
-			}
-			if got := sent["visibility"]; got != tc.want {
-				t.Fatalf("visibility = %v, want %v", got, tc.want)
 			}
 		})
 	}
