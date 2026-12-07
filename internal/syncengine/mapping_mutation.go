@@ -65,14 +65,16 @@ func (e *Engine) completeMappingDelete(ctx context.Context, pending storage.Mapp
 	return e.mappings.DeleteMappingCAS(ctx, pending.ID, pending.Incarnation, pending.Version)
 }
 
-// reconcileNoDispatchUpdate applies only to existing, stable mappings. A
-// failed fence or CAS leaves the intent and run reservation protected.
-func (e *Engine) reconcileNoDispatchUpdate(ctx context.Context, previous, pending storage.Mapping, cause error) error {
+// reconcileNoDispatchMutation returns a pending_update/pending_delete intent
+// to its exact predecessor after a definitive no-dispatch: a stable mapping,
+// or a pending_create intent that still holds only its placeholder target.
+// A failed fence or CAS leaves the intent and run reservation protected.
+func (e *Engine) reconcileNoDispatchMutation(ctx context.Context, previous, pending storage.Mapping, cause error) error {
 	if !calendar.IsDefinitiveNoDispatch(cause) {
 		return cause
 	}
 	unreconciled := func(err error) error { return &Failure{Stage: "target_pre_dispatch_unreconciled", Cause: err} }
-	if previous.Version < 1 || (previous.ReconciliationState != "current" && previous.ReconciliationState != "legacy" && previous.ReconciliationState != "") {
+	if previous.Version < 1 || previous.ID != pending.ID || previous.Incarnation != pending.Incarnation || !restorableNoDispatchPredecessor(previous) || (pending.ReconciliationState != "pending_update" && pending.ReconciliationState != "pending_delete") {
 		return unreconciled(cause)
 	}
 	restorer, ok := e.dispatchFence.(interface {
@@ -88,4 +90,14 @@ func (e *Engine) reconcileNoDispatchUpdate(ctx context.Context, previous, pendin
 		e.onNoDispatch()
 	}
 	return &Failure{Stage: "target_pre_dispatch", Cause: cause}
+}
+
+func restorableNoDispatchPredecessor(m storage.Mapping) bool {
+	switch m.ReconciliationState {
+	case "current", "legacy", "":
+		return true
+	case "pending_create":
+		return m.TargetEventID == "pending:"+m.ID && m.TargetETag == ""
+	}
+	return false
 }

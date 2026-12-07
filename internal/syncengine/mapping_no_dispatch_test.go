@@ -42,7 +42,7 @@ func TestNoDispatchUpdateRestoration(t *testing.T) {
 			mappings := &fakeMappings{values: map[string]storage.Mapping{"m": pending}}
 			calls := 0
 			e := New(nil, mappings).WithDispatchFence(noDispatchRestoreFence{mappings, tc.restoreErr}).WithNoDispatchObserver(func() { calls++ })
-			err := e.reconcileNoDispatchUpdate(t.Context(), previous, pending, tc.cause)
+			err := e.reconcileNoDispatchMutation(t.Context(), previous, pending, tc.cause)
 			if err == nil {
 				t.Fatal("missing error")
 			}

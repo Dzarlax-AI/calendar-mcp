@@ -110,6 +110,7 @@ type fakeV2Provider struct {
 	lastInstancesRequest       calendar.InstancesRequestV2
 	filterInstancesByWindow    bool
 	onList                     func()
+	updateErr, deleteErr       error
 }
 
 func (p *fakeV2Provider) SupportsNoAttendeeRecurringMutations() bool                 { return true }
@@ -450,6 +451,9 @@ func TestEngineAllDayOrphanDoesNotBlockOtherEvents(t *testing.T) {
 func (p *fakeV2Provider) UpdateEventV2(_ context.Context, request calendar.UpdateEventRequestV2) (*calendar.OperationResult, error) {
 	p.updated++
 	p.lastUpdate = request
+	if p.updateErr != nil {
+		return nil, p.updateErr
+	}
 	result := &calendar.OperationResult{Status: "completed"}
 	if request.ExpectedSyncMarker != nil {
 		result.Event = &calendar.EventV2{ID: request.Ref.EventID, ETag: "synthetic-next-etag", Google: &calendar.GoogleEventExtension{PrivateProperties: map[string]string{"calendar_sync_rule": request.ExpectedSyncMarker.RuleID, "calendar_source_event": request.ExpectedSyncMarker.SourceEventID}}}
@@ -459,6 +463,9 @@ func (p *fakeV2Provider) UpdateEventV2(_ context.Context, request calendar.Updat
 func (p *fakeV2Provider) DeleteEventV2(_ context.Context, request calendar.DeleteEventRequestV2) (*calendar.OperationResult, error) {
 	p.deleted++
 	p.lastDelete = request
+	if p.deleteErr != nil {
+		return nil, p.deleteErr
+	}
 	return &calendar.OperationResult{Status: "completed"}, nil
 }
 
