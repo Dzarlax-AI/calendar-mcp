@@ -250,9 +250,9 @@ func applyGooglePatch(event *gcal.Event, patch calendar.EventPatchV2) error {
 	applyStringPatch(&event.Summary, patch.Title, event, "Summary")
 	applyStringPatch(&event.Description, patch.Description, event, "Description")
 	applyStringPatch(&event.Location, patch.Location, event, "Location")
-	applyStringPatch(&event.Visibility, patch.Visibility, event, "Visibility")
-	applyStringPatch(&event.Transparency, patch.Transparency, event, "Transparency")
-	applyStringPatch(&event.ColorId, patch.ColorID, event, "ColorId")
+	applyDefaultablePatch(&event.Visibility, patch.Visibility)
+	applyDefaultablePatch(&event.Transparency, patch.Transparency)
+	applyDefaultablePatch(&event.ColorId, patch.ColorID)
 
 	if patch.Start.Present {
 		if patch.Start.Null {
@@ -392,6 +392,21 @@ func applyStringPatch(target *string, patch calendar.PatchField[string], event *
 	} else if patch.Value == "" {
 		event.ForceSendFields = appendField(event.ForceSendFields, field)
 	}
+}
+
+// applyDefaultablePatch handles fields whose empty value means "use the
+// default" (visibility, transparency, colorId). Google rejects an explicit
+// empty string for them with 400 badRequest, so an empty or null patch clears
+// the field and leaves it out of the full-resource update, which resets it.
+func applyDefaultablePatch(target *string, patch calendar.PatchField[string]) {
+	if !patch.Present {
+		return
+	}
+	if patch.Null {
+		*target = ""
+		return
+	}
+	*target = patch.Value
 }
 
 func validateGoogleEventType(event *gcal.Event, creating bool) error {
