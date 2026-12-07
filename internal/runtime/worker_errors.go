@@ -62,6 +62,9 @@ func workerErrorSummary(err error) string {
 	var googleErr *googleapi.Error
 	if errors.As(err, &googleErr) {
 		parts = append(parts, fmt.Sprintf("http_status=%d", googleErr.Code))
+		if detail := googleErrorDetail(err); detail != "" {
+			parts = append(parts, detail)
+		}
 	}
 	var syncErr *calendar.EventSyncError
 	if errors.As(err, &syncErr) {
