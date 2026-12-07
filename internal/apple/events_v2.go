@@ -205,6 +205,9 @@ func (p *Provider) UpdateEventV2(ctx context.Context, request calendar.UpdateEve
 	if len(objects) == 0 {
 		return nil, calendar.DefinitiveNoDispatch(notFoundApple(request.Ref))
 	}
+	if appleHasScheduling(objects[0].Data) {
+		return nil, calendar.DefinitiveNoDispatch(errAppleScheduledEvent)
+	}
 	var master, selected *ical.Event
 	for _, value := range objects[0].Data.Events() {
 		if value.Props.Get(ical.PropRecurrenceID) == nil {
@@ -332,6 +335,19 @@ func (p *Provider) DeleteEventV2(ctx context.Context, request calendar.DeleteEve
 		return nil, calendar.DefinitiveNoDispatch(invalidApple(err))
 	}
 	if request.Scope == calendar.ScopeSeries {
+		object, notFound, malformed, _, err := p.fetchEventSyncObject(ctx, path, "")
+		if err != nil {
+			return nil, calendar.DefinitiveNoDispatch(err)
+		}
+		if notFound {
+			return nil, calendar.DefinitiveNoDispatch(notFoundApple(request.Ref))
+		}
+		if malformed || object == nil || object.Data == nil {
+			return nil, calendar.DefinitiveNoDispatch(invalidApple(fmt.Errorf("event %q could not be read before deletion", request.Ref.EventID)))
+		}
+		if appleHasScheduling(object.Data) {
+			return nil, calendar.DefinitiveNoDispatch(errAppleScheduledEvent)
+		}
 		if err := p.client.RemoveAll(ctx, path); err != nil {
 			return nil, err
 		}
@@ -343,6 +359,9 @@ func (p *Provider) DeleteEventV2(ctx context.Context, request calendar.DeleteEve
 	}
 	if len(objects) == 0 {
 		return nil, calendar.DefinitiveNoDispatch(notFoundApple(request.Ref))
+	}
+	if appleHasScheduling(objects[0].Data) {
+		return nil, calendar.DefinitiveNoDispatch(errAppleScheduledEvent)
 	}
 	var master *ical.Event
 	children := objects[0].Data.Children[:0]
@@ -566,6 +585,24 @@ var _ calendar.InstanceProviderV2 = (*Provider)(nil)
 func invalidApple(err error) *calendar.APIError {
 	return &calendar.APIError{Code: calendar.ErrorInvalidArgument, Message: err.Error(), Provider: "apple", Cause: err}
 }
+
+// errAppleScheduledEvent refuses mutations of iCloud events that carry
+// scheduling data: iCloud emails attendees (or the organizer) about any change
+// to such an event, and CalDAV offers no reliable way to suppress it.
+var errAppleScheduledEvent = unsupportedApple("Apple V2 cannot change or delete events with attendees or an organizer without notifying them")
+
+func appleHasScheduling(container *ical.Calendar) bool {
+	if container == nil {
+		return false
+	}
+	for _, event := range container.Events() {
+		if event.Props.Get(ical.PropAttendee) != nil || event.Props.Get(ical.PropOrganizer) != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func unsupportedApple(message string) *calendar.APIError {
 	return &calendar.APIError{Code: calendar.ErrorUnsupportedCapability, Message: message, Provider: "apple"}
 }

@@ -46,10 +46,10 @@ func TestApplePreflightDispatchBoundary(t *testing.T) {
 		{"legacy invalid delete path", func(p *Provider) error {
 			return p.DeleteEvent(t.Context(), "/calendar/", "https://other.invalid/event.ics")
 		}, 0, 1},
-		{"delete mutation failed", func(p *Provider) error {
+		{"delete read failed", func(p *Provider) error {
 			_, err := p.DeleteEventV2(t.Context(), calendar.DeleteEventRequestV2{Ref: ref, Scope: calendar.ScopeSeries})
 			return err
-		}, 1, 0},
+		}, 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			requests := 0
