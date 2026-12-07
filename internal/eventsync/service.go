@@ -5,6 +5,7 @@ package eventsync
 import (
 	"context"
 	"errors"
+	"log"
 	"time"
 
 	"calendar-mcp/internal/calendar"
@@ -352,7 +353,10 @@ func (s *Service) RunOne(ctx context.Context, state storage.CalendarSyncState) e
 			if applyErr != nil && !errors.Is(applyErr, storage.ErrCalendarSyncLeaseLost) && !errors.Is(applyErr, storage.ErrExclusiveDispatchConflict) && ctx.Err() == nil {
 				// The projection transaction rolled back. Earlier pages were
 				// already applied to the legacy cache, so resume that path with
-				// this page and leave the incomplete replica unpublished.
+				// this page and leave the incomplete replica unpublished. The
+				// next sync starts a full replacement, so a persistent refusal
+				// would otherwise repeat silently on every poll.
+				log.Printf("source projection not published: page=%d final=%t reason=%q", stageOrdinal, page.Complete, storage.ProjectionFailureReason(applyErr))
 				capture.Enabled = false
 				applyErr = s.Store.ApplyEventSyncPage(ctx, state, batch, page.Complete, s.now())
 			}

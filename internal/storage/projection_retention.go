@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"time"
 
 	"calendar-mcp/internal/calendarprojection"
 )
@@ -12,7 +13,9 @@ import (
 // older snapshot revisions whose distinct observations are already in
 // the current candidate. It runs under the source and guard locks, so new
 // pins, checkpoints and target intents cannot race the decision.
-func (s *Store) releaseRetainedSourceCapacityTx(ctx context.Context, tx *sql.Tx, calendarID string, current int64, observations []calendarprojection.RemovalObservation) error {
+// Prior journals are pruned for the same window first: an entry the candidate
+// dropped as irrelevant to that window is not missing evidence.
+func (s *Store) releaseRetainedSourceCapacityTx(ctx context.Context, tx *sql.Tx, calendarID string, current int64, observations []calendarprojection.RemovalObservation, windowStart, windowEnd time.Time) error {
 	_, err := tx.ExecContext(ctx, s.query(`DELETE FROM projection_snapshot_pins WHERE calendar_id=? AND status=? AND NOT EXISTS(SELECT 1 FROM projection_rule_checkpoints c WHERE c.pin_id=projection_snapshot_pins.pin_id) AND NOT EXISTS(SELECT 1 FROM target_operation_intents i WHERE i.rule_id=projection_snapshot_pins.rule_id AND i.job_id=projection_snapshot_pins.job_id AND i.job_attempt=projection_snapshot_pins.job_attempt AND i.worker_id=projection_snapshot_pins.worker_id)`), calendarID, "released")
 	if err != nil {
 		return err
@@ -43,7 +46,7 @@ func (s *Store) releaseRetainedSourceCapacityTx(ctx context.Context, tx *sql.Tx,
 	}
 	for _, candidate := range candidates {
 		var prior []calendarprojection.RemovalObservation
-		if len(candidate.raw) == 0 || len(candidate.raw) > maxProjectionObservationBytes || json.Unmarshal(candidate.raw, &prior) != nil || !observationSetContains(observations, prior) {
+		if len(candidate.raw) == 0 || len(candidate.raw) > maxProjectionObservationBytes || json.Unmarshal(candidate.raw, &prior) != nil || !observationSetContains(observations, pruneProjectionObservations(prior, windowStart, windowEnd)) {
 			continue
 		}
 		if err = s.retireSourceSnapshotTx(ctx, tx, calendarID, candidate.revision); err != nil {
