@@ -22,7 +22,7 @@ type reconcileRoundTripper func(*http.Request) (*http.Response, error)
 func (f reconcileRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestGoogleWorkerUpdateNoDispatchAndUnknown(t *testing.T) {
-	for _, scenario := range []string{"get-failure", "restore-failure", "prior-success", "etag-mismatch", "owner-mismatch", "type-invalid", "put-error", "put-lost", "commit-failure"} {
+	for _, scenario := range []string{"get-failure", "restore-failure", "prior-success", "etag-mismatch", "owner-mismatch", "type-invalid", "put-refused", "put-error", "put-lost", "commit-failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
 			now := time.Now().UTC()
@@ -129,9 +129,14 @@ func TestGoogleWorkerUpdateNoDispatchAndUnknown(t *testing.T) {
 						if scenario == "prior-success" {
 							body = strings.ReplaceAll(strings.ReplaceAll(body, `"id":"copy"`, `"id":"copy-a"`), `"calendar_source_event":"event"`, `"calendar_source_event":"a-event"`)
 						}
-					} else {
+					} else if scenario == "put-refused" {
+						// Google refused the conditional update: nothing changed.
 						status = 412
 						body = `{"error":{"code":412,"message":"private"}}`
+					} else {
+						// A server error leaves the outcome unknown.
+						status = 503
+						body = `{"error":{"code":503,"message":"private"}}`
 					}
 				}
 				return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
@@ -157,11 +162,12 @@ func TestGoogleWorkerUpdateNoDispatchAndUnknown(t *testing.T) {
 				t.Fatalf("mapping: %v", e)
 			}
 			isPre := scenario == "get-failure" || scenario == "etag-mismatch" || scenario == "owner-mismatch" || scenario == "type-invalid"
+			restored := isPre || scenario == "put-refused"
 			if scenario == "prior-success" {
 				if after[0].ReconciliationState != "current" || after[0].ContentHash == before[0].ContentHash || after[1].ReconciliationState != "current" || after[1].ContentHash != before[1].ContentHash {
 					t.Fatalf("prior success/restore: %+v", after)
 				}
-			} else if isPre {
+			} else if restored {
 				if after[0].ReconciliationState != "current" || after[0].ContentHash != before[0].ContentHash || after[0].Incarnation != before[0].Incarnation || after[0].Version != before[0].Version+2 {
 					t.Fatalf("restore=%+v requests=%v err=%v", after[0], methods, err)
 				}
@@ -196,7 +202,7 @@ func TestGoogleWorkerUpdateNoDispatchAndUnknown(t *testing.T) {
 			if runErr != nil || len(runs) != 1 {
 				t.Fatalf("run: %v", runErr)
 			}
-			if (isPre || scenario == "prior-success") && (runs[0].ErrorCode != "sync_target_pre_dispatch" || strings.Contains(runs[0].ErrorSummary, "private")) {
+			if (restored || scenario == "prior-success") && (runs[0].ErrorCode != "sync_target_pre_dispatch" || strings.Contains(runs[0].ErrorSummary, "private")) {
 				t.Fatalf("unsafe diagnostic: %+v", runs[0])
 			}
 			if scenario == "restore-failure" && (runs[0].ErrorCode != "sync_target_pre_dispatch_unreconciled" || strings.Contains(runs[0].ErrorSummary, "synthetic")) {
@@ -204,10 +210,10 @@ func TestGoogleWorkerUpdateNoDispatchAndUnknown(t *testing.T) {
 			}
 			probe := storage.ExclusiveDispatchRequest{OperationID: "another-synthetic-run-0001", TargetKey: storage.GlobalSyncDispatchKey, RequestHash: strings.Repeat("0", 64), Kind: "run", CalendarIDs: []string{rule.TargetCalendarID}, Now: time.Now().UTC()}
 			e = s.BeginExclusiveDispatch(ctx, probe)
-			if isPre && e != nil {
+			if restored && e != nil {
 				t.Fatalf("not released: %v, requests=%v", e, methods)
 			}
-			if !isPre && !errors.Is(e, storage.ErrExclusiveDispatchConflict) {
+			if !restored && !errors.Is(e, storage.ErrExclusiveDispatchConflict) {
 				t.Fatalf("not parked: %v, requests=%v", e, methods)
 			}
 		})
