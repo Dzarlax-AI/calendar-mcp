@@ -62,6 +62,9 @@ func TestCachePendingCreateCancelledDeletesVerifiedCopy(t *testing.T) {
 	if target.deleted != 1 || target.lastDelete.Ref.EventID != "target-event" {
 		t.Fatalf("deleted=%d ref=%+v", target.deleted, target.lastDelete.Ref)
 	}
+	if target.lastDelete.ExpectedETag != "copy-etag" || target.lastDelete.ExpectedSyncMarker == nil || target.lastDelete.ExpectedSyncMarker.RuleID != rule.ID {
+		t.Fatalf("delete preconditions = %q %+v", target.lastDelete.ExpectedETag, target.lastDelete.ExpectedSyncMarker)
+	}
 	if len(mappings.values) != 0 {
 		t.Fatalf("mappings left after delete: %+v", mappings.values)
 	}

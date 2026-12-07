@@ -408,17 +408,20 @@ func (e *Engine) run(ctx context.Context, rule storage.Rule, dryRun bool, cached
 				}
 				// The pending intent never held the copy's ETag; ownership is
 				// proven by the marker on the copy that was found instead.
-				if copy != nil && mapping.ObjectKind == "cache_instance" && !verifiedCacheTarget(copy, "", rule.ID, event.ID) {
-					return result, ErrCacheTargetUnverified
-				}
 				if copy != nil {
+					// Pass the verified copy's version and marker so a copy edited
+					// or disowned after the lookup is not deleted.
+					etag, marker, err := recoveredTargetConditions(mapping, copy, rule.ID, event.ID)
+					if err != nil {
+						return result, err
+					}
 					result.Deleted++
 					previewAction(result.Preview, previewEvent, "delete", "cancelled_recovered_copy", "found")
 					pending, err := e.beginMappingMutation(ctx, mapping, "pending_delete", copy.ID)
 					if err != nil {
 						return result, err
 					}
-					outcome, err := target.DeleteEventV2(ctx, calendar.DeleteEventRequestV2{Ref: calendar.EventRef{CalendarID: targetCalendarID, EventID: copy.ID}, Scope: scopeFor(event), Notifications: calendar.NotificationsNone})
+					outcome, err := target.DeleteEventV2(ctx, calendar.DeleteEventRequestV2{Ref: calendar.EventRef{CalendarID: targetCalendarID, EventID: copy.ID}, Scope: scopeFor(event), Notifications: calendar.NotificationsNone, ExpectedETag: etag, ExpectedSyncMarker: marker})
 					if err != nil {
 						return result, err
 					}
