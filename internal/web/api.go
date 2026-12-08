@@ -621,6 +621,7 @@ func safeRunSummary(run storage.Run) string {
 		{syncengine.LegacyIncompleteParticipantsWarning, syncengine.IncompleteParticipantsWarning},
 		{syncengine.UnresolvedCancellationsWarning, syncengine.UnresolvedCancellationsWarning},
 		{syncengine.MissingMappingsWarning, syncengine.MissingMappingsWarning},
+		{syncengine.RefusedTargetEventsWarning, syncengine.RefusedTargetEventsWarning},
 		{syncengine.SourceOnlyPreviewWarning, syncengine.SourceOnlyPreviewWarning},
 	} {
 		if remaining == item.stored || strings.HasPrefix(remaining, item.stored+" ") {

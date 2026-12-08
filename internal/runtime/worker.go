@@ -454,6 +454,9 @@ func runWarningsSummary(result syncengine.Result) string {
 	if result.MissingMappings > 0 {
 		messages = append(messages, syncengine.MissingMappingsWarning)
 	}
+	if result.RefusedTargetEvents > 0 {
+		messages = append(messages, syncengine.RefusedTargetEventsWarning)
+	}
 	return strings.Join(messages, " ")
 }
 

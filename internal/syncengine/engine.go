@@ -31,6 +31,7 @@ const LegacyIncompleteParticipantsWarning = "Some participant lists are incomple
 const SourceOnlyPreviewWarning = "Destination was not checked; this preview does not authorize synchronization."
 const UnresolvedCancellationsWarning = "Some source cancellations could not be matched; those records do not authorize deletion."
 const MissingMappingsWarning = "Some copied events are absent from the source window and were not deleted."
+const RefusedTargetEventsWarning = "The destination refused some events; they were left unchanged and are retried on the next run."
 
 type Failure struct {
 	Stage string
@@ -50,7 +51,9 @@ type Result struct {
 	Created, Updated, Deleted, Skipped, Warnings, DetachedSeries int
 	ParticipantsIncomplete                                       int
 	UnresolvedCancellations, MissingMappings                     int
-	Preview                                                      *storage.SyncRunPreview
+	// RefusedTargetEvents counts events the target refused before any write.
+	RefusedTargetEvents int
+	Preview             *storage.SyncRunPreview
 }
 
 func previewAction(preview *storage.SyncRunPreview, event calendar.EventV2, action, reason, targetStatus string) {
@@ -366,6 +369,7 @@ func (e *Engine) run(ctx context.Context, rule storage.Rule, dryRun bool, cached
 		}
 	}
 	stage = "reconciliation"
+	var refused refusedTargetEvents
 	occurrences := indexOccurrences(events)
 	seen := map[string]bool{}
 	result := Result{Warnings: len(activeDetached), DetachedSeries: len(activeDetached)}
@@ -530,7 +534,12 @@ func (e *Engine) run(ctx context.Context, rule storage.Rule, dryRun bool, cached
 					outcome, err := target.DeleteEventV2(ctx, calendar.DeleteEventRequestV2{Ref: calendar.EventRef{CalendarID: targetCalendarID, EventID: mapping.TargetEventID}, Scope: scopeFor(event), Notifications: calendar.NotificationsNone, ExpectedETag: etag, ExpectedSyncMarker: marker})
 					if err != nil {
 						if calendar.IsDefinitiveNoDispatch(err) {
-							return result, e.reconcileNoDispatchMutation(ctx, mapping, pending, err)
+							err = e.reconcileNoDispatchMutation(ctx, mapping, pending, err)
+							if refused.skip(rule, err) {
+								result.Deleted--
+								continue
+							}
+							return result, err
 						}
 						return result, fmt.Errorf("delete cancelled target event: %w", err)
 					}
@@ -620,7 +629,12 @@ func (e *Engine) run(ctx context.Context, rule storage.Rule, dryRun bool, cached
 					if calendar.IsDefinitiveNoDispatch(err) {
 						// Back to the pending_create intent; the next run finds
 						// the copy by its marker again.
-						return result, e.reconcileNoDispatchMutation(ctx, intent, pending, err)
+						err = e.reconcileNoDispatchMutation(ctx, intent, pending, err)
+						if refused.skip(rule, err) {
+							result.Updated--
+							continue
+						}
+						return result, err
 					}
 					return result, fmt.Errorf("update recovered standalone instance: %w", err)
 				}
@@ -669,7 +683,12 @@ func (e *Engine) run(ctx context.Context, rule storage.Rule, dryRun bool, cached
 		}
 		outcome, err := target.UpdateEventV2(ctx, calendar.UpdateEventRequestV2{Ref: calendar.EventRef{CalendarID: targetCalendarID, EventID: mapping.TargetEventID}, Patch: mirrorMappedPatch(event, mapping.ContentHash, hash), Scope: scopeFor(event), Notifications: calendar.NotificationsNone, ExpectedETag: etag, ExpectedSyncMarker: marker})
 		if err != nil {
-			return result, e.reconcileNoDispatchMutation(ctx, mapping, pending, err)
+			err = e.reconcileNoDispatchMutation(ctx, mapping, pending, err)
+			if refused.skip(rule, err) {
+				result.Updated--
+				continue
+			}
+			return result, err
 		}
 		mapping.ContentHash, mapping.LastSeenAt = hash, now
 		if err := e.completeMappingMutation(ctx, pending, mapping, outcome); err != nil {
@@ -720,7 +739,7 @@ func (e *Engine) run(ctx context.Context, rule storage.Rule, dryRun bool, cached
 		result.Warnings++
 		result.MissingMappings++
 	}
-	return result, nil
+	return refused.finish(result)
 }
 
 // preflightSafeRecurrence rejects the whole run before target writes when its

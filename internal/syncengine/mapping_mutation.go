@@ -3,6 +3,11 @@ package syncengine
 import (
 	"context"
 	"errors"
+	"log"
+	"regexp"
+	"strconv"
+
+	"google.golang.org/api/googleapi"
 
 	"calendar-mcp/internal/calendar"
 	"calendar-mcp/internal/storage"
@@ -100,4 +105,59 @@ func restorableNoDispatchPredecessor(m storage.Mapping) bool {
 		return m.TargetEventID == "pending:"+m.ID && m.TargetETag == ""
 	}
 	return false
+}
+
+// refusedTargetEvents lets a cached-instance run carry on past an event the
+// target refused. Such a refusal is definitive (nothing was sent) and its
+// mapping is already back to its predecessor, so this event leaves no
+// unknown outcome. One bad event no longer holds back every other copy.
+type refusedTargetEvents struct {
+	count int
+	first error
+}
+
+func (r *refusedTargetEvents) skip(rule storage.Rule, err error) bool {
+	var failure *Failure
+	if rule.SyncMode != "cached_instances" || !errors.As(err, &failure) || failure.Stage != "target_pre_dispatch" {
+		return false
+	}
+	r.count++
+	log.Printf("sync rule %s: target refused one event before dispatch; left unchanged (%s)", rule.ID, refusalDetail(err))
+	if r.first == nil {
+		r.first = err
+	}
+	return true
+}
+
+// finish keeps a run that changed nothing failed, so a target that refuses
+// every event (lost access, a provider-wide rejection) is not reported as a
+// healthy run. Otherwise the run succeeds and counts the refusals as warnings.
+func (r *refusedTargetEvents) finish(result Result) (Result, error) {
+	if r.count == 0 {
+		return result, nil
+	}
+	if result.Created+result.Updated+result.Deleted == 0 {
+		return result, r.first
+	}
+	result.RefusedTargetEvents = r.count
+	result.Warnings += r.count
+	return result, nil
+}
+
+var refusalReasonPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,63}$`)
+
+// refusalDetail keeps only the HTTP status and Google's machine reason, never
+// provider message text or event data.
+func refusalDetail(err error) string {
+	var api *googleapi.Error
+	if !errors.As(err, &api) {
+		return "status=unknown"
+	}
+	detail := "status=" + strconv.Itoa(api.Code)
+	for _, item := range api.Errors {
+		if refusalReasonPattern.MatchString(item.Reason) {
+			return detail + " reason=" + item.Reason
+		}
+	}
+	return detail
 }

@@ -111,6 +111,8 @@ type fakeV2Provider struct {
 	filterInstancesByWindow    bool
 	onList                     func()
 	updateErr, deleteErr       error
+	// refuse fails updates and deletes of these target events only.
+	refuse map[string]error
 }
 
 func (p *fakeV2Provider) SupportsNoAttendeeRecurringMutations() bool                 { return true }
@@ -451,6 +453,9 @@ func TestEngineAllDayOrphanDoesNotBlockOtherEvents(t *testing.T) {
 func (p *fakeV2Provider) UpdateEventV2(_ context.Context, request calendar.UpdateEventRequestV2) (*calendar.OperationResult, error) {
 	p.updated++
 	p.lastUpdate = request
+	if err := p.refuse[request.Ref.EventID]; err != nil {
+		return nil, err
+	}
 	if p.updateErr != nil {
 		return nil, p.updateErr
 	}
@@ -463,6 +468,9 @@ func (p *fakeV2Provider) UpdateEventV2(_ context.Context, request calendar.Updat
 func (p *fakeV2Provider) DeleteEventV2(_ context.Context, request calendar.DeleteEventRequestV2) (*calendar.OperationResult, error) {
 	p.deleted++
 	p.lastDelete = request
+	if err := p.refuse[request.Ref.EventID]; err != nil {
+		return nil, err
+	}
 	if p.deleteErr != nil {
 		return nil, p.deleteErr
 	}

@@ -33,6 +33,7 @@ func TestSafeRunSummaryShowsOnlyBoundedStandaloneWarning(t *testing.T) {
 		{"injected suffix", storage.Run{Outcome: "succeeded", ErrorSummary: syncengine.SourceOnlyPreviewWarning + " secret"}, "Run completed; some details are unavailable."},
 		{"standalone", storage.Run{Outcome: "succeeded", WarningCount: 1, ErrorSummary: syncengine.DetachedSeriesWarning}, syncengine.DetachedSeriesWarning},
 		{"cancellation and missing mapping", storage.Run{Outcome: "succeeded", WarningCount: 2, ErrorSummary: syncengine.UnresolvedCancellationsWarning + " " + syncengine.MissingMappingsWarning}, syncengine.UnresolvedCancellationsWarning + " " + syncengine.MissingMappingsWarning},
+		{"missing mapping and refused event", storage.Run{Outcome: "succeeded", WarningCount: 2, ErrorSummary: syncengine.MissingMappingsWarning + " " + syncengine.RefusedTargetEventsWarning}, syncengine.MissingMappingsWarning + " " + syncengine.RefusedTargetEventsWarning},
 		{"untrusted summary", storage.Run{Outcome: "succeeded", WarningCount: 1, ErrorSummary: "provider payload secret"}, "Run completed; some details are unavailable."},
 		{"failed run", storage.Run{Outcome: "failed", ErrorSummary: syncengine.DetachedSeriesWarning}, "Run failed; inspect server logs for details."},
 		{"known failure", storage.Run{Outcome: "failed", ErrorCode: "sync_missing_series_mapping", ErrorSummary: "private-title token=secret"}, "A recurring event exception has no matching series in the sync mapping."},
