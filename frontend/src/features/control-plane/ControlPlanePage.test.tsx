@@ -77,9 +77,15 @@ describe("calendar display setting", () => {
 });
 
 describe("sync modes", () => {
-  it("explains when a cached preview or target is no longer eligible", () => {
-    act(() => root.render(<MemoryRouter initialEntries={["/rules?status=cache_not_ready"]}><ControlPlanePage section="rules" /></MemoryRouter>));
+  it("asks for a new dry run when the cached preview is stale", () => {
+    act(() => root.render(<MemoryRouter initialEntries={["/rules?status=preview_stale"]}><ControlPlanePage section="rules" /></MemoryRouter>));
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("Run a new dry run");
+  });
+  it("explains when the cached source or target is not eligible", () => {
+    act(() => root.render(<MemoryRouter initialEntries={["/rules?status=cache_not_ready"]}><ControlPlanePage section="rules" /></MemoryRouter>));
+    const alert = container.querySelector('[role="alert"]')?.textContent ?? "";
+    expect(alert).toContain("source cache is not ready");
+    expect(alert).not.toContain("dry run");
   });
   it("defaults to direct and offers cached mode", () => {
     act(() => root.render(<MemoryRouter><ControlPlanePage section="rule-new" /></MemoryRouter>));

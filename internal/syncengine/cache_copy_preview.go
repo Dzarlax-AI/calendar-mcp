@@ -51,7 +51,7 @@ func previewCacheCopy(ctx context.Context, reader cachePreviewReader, rule stora
 	if err != nil {
 		return out, err
 	}
-	result := Result{Preview: &storage.SyncRunPreview{Entries: []storage.SyncRunPreviewEntry{}, SourceRevision: snapshot.Revision, TargetStatus: "not_checked"}}
+	result := Result{Preview: &storage.SyncRunPreview{Entries: []storage.SyncRunPreviewEntry{}, SourceRevision: snapshot.Revision, SourceDigest: snapshot.ContentDigest, TargetStatus: "not_checked"}}
 	for _, candidate := range candidates {
 		if _, err := cacheCopyCreate(rule.ID, rule.SourceCalendarID, candidate.Event, "google"); err != nil {
 			return out, err

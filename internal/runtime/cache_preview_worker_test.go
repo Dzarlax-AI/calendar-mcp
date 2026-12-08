@@ -117,7 +117,7 @@ func TestCachedPreviewWorkerUsesOnlyVerifiedLocalSnapshot(t *testing.T) {
 		t.Fatalf("runs: %+v %v", runs, err)
 	}
 	preview, status, err := s.GetSyncRunPreview(ctx, runs[0].ID, time.Now().UTC())
-	if err != nil || status != "available" || preview.TargetStatus != "not_checked" || preview.SourceRevision != 1 || preview.Total != 1 || preview.Entries[0].Action != "candidate" || factory.calls != 0 {
+	if err != nil || status != "available" || preview.TargetStatus != "not_checked" || preview.SourceRevision != 1 || preview.SourceDigest == "" || preview.Total != 1 || preview.Entries[0].Action != "candidate" || factory.calls != 0 {
 		t.Fatalf("preview: %+v %s %v calls=%d", preview, status, err, factory.calls)
 	}
 	if err = s.SetRuleState(ctx, "rule", "enabled", nil, now); err == nil {
@@ -148,8 +148,15 @@ func TestCachedPreviewWorkerUsesOnlyVerifiedLocalSnapshot(t *testing.T) {
 	if _, err = db.ExecContext(ctx, `UPDATE sync_rules SET config_version=config_version-1 WHERE id='rule'`); err != nil {
 		t.Fatal(err)
 	}
-	// A newer verified revision also requires a new preview.
-	if _, err = db.ExecContext(ctx, `INSERT INTO projection_snapshots(calendar_id,revision,stage_id,guard_epoch,base_revision,window_start,window_end,completed_at,timezone,cursor,payload,verified) SELECT calendar_id,2,'second-stage',guard_epoch,1,window_start,window_end,completed_at,timezone,cursor,payload,verified FROM projection_snapshots WHERE calendar_id='source' AND revision=1`); err != nil {
+	// A newer verified revision with changed source content requires a new
+	// preview. (An unchanged newer revision is covered in internal/storage.)
+	changed := event
+	changed.Title = "Changed after preview"
+	changedPayload, err := json.Marshal(map[string]any{"version": 1, "events": []calendar.EventV2{changed}, "attendee_evidence": []map[string]any{{"event_id": "event", "complete": false}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(ctx, `INSERT INTO projection_snapshots(calendar_id,revision,stage_id,guard_epoch,base_revision,window_start,window_end,completed_at,timezone,cursor,payload,verified) SELECT calendar_id,2,'second-stage',guard_epoch,1,window_start,window_end,completed_at,timezone,cursor,?,verified FROM projection_snapshots WHERE calendar_id='source' AND revision=1`, changedPayload); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.ExecContext(ctx, `INSERT INTO projection_revision_provenance(calendar_id,revision,observations) VALUES('source',2,?)`, []byte(`[]`)); err != nil {
@@ -158,7 +165,7 @@ func TestCachedPreviewWorkerUsesOnlyVerifiedLocalSnapshot(t *testing.T) {
 	if _, err = db.ExecContext(ctx, `UPDATE projection_mutation_guards SET revision=2 WHERE calendar_id='source'`); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.EnableCachedRuleIfReady(ctx, "rule", time.Now().UTC(), 15*time.Minute); !errors.Is(err, storage.ErrCacheExecutionIneligible) {
+	if err = s.EnableCachedRuleIfReady(ctx, "rule", time.Now().UTC(), 15*time.Minute); !errors.Is(err, storage.ErrCachePreviewStale) {
 		t.Fatalf("stale preview revision enabled: %v", err)
 	}
 	if _, err = db.ExecContext(ctx, `UPDATE projection_mutation_guards SET revision=1 WHERE calendar_id='source'`); err != nil {
