@@ -120,11 +120,13 @@ func (s *Store) EnableCachedRuleIfReady(ctx context.Context, id string, now time
 	if err != nil {
 		return err
 	}
-	if s.artifactCipher == nil || len(ciphertext) == 0 {
-		return ErrCacheExecutionIneligible
-	}
+	// Expiry first: ExpireSyncRunPreviews clears the payload of an expired
+	// preview, and that must still ask for a new dry run.
 	if !checked.Before(expires) {
 		return ErrCachePreviewStale
+	}
+	if s.artifactCipher == nil || len(ciphertext) == 0 {
+		return ErrCacheExecutionIneligible
 	}
 	plain, err := s.artifactCipher.Decrypt(ciphertext, []byte("calendar-sync-preview\x00"+runID))
 	if err != nil {

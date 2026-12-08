@@ -237,6 +237,35 @@ func TestEnableCachedRuleStalePreviewCasesSQLite(t *testing.T) {
 			t.Fatalf("expired preview enabled: %v", err)
 		}
 	})
+	t.Run("preview expired and payload cleared", func(t *testing.T) {
+		f := newCacheEnableFixture(t, newSQLiteStore(t), "")
+		f.dryRun(t, true)
+		expired := time.Now().UTC().Add(-time.Minute)
+		if _, err := f.s.db.ExecContext(t.Context(), `UPDATE sync_run_previews SET expires_at=?`, expired); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.ExpireSyncRunPreviews(t.Context(), time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		var cleared bool
+		if err := f.s.db.QueryRowContext(t.Context(), `SELECT payload IS NULL FROM sync_run_previews`).Scan(&cleared); err != nil || !cleared {
+			t.Fatalf("payload not cleared: %v %v", cleared, err)
+		}
+		if err := f.enable(t); !errors.Is(err, ErrCachePreviewStale) {
+			t.Fatalf("expired, cleared preview: %v, want stale preview", err)
+		}
+	})
+	t.Run("unexpired preview without payload is ineligible", func(t *testing.T) {
+		f := newCacheEnableFixture(t, newSQLiteStore(t), "")
+		f.dryRun(t, true)
+		if _, err := f.s.db.ExecContext(t.Context(), `UPDATE sync_run_previews SET payload=NULL`); err != nil {
+			t.Fatal(err)
+		}
+		err := f.enable(t)
+		if !errors.Is(err, ErrCacheExecutionIneligible) || errors.Is(err, ErrCachePreviewStale) {
+			t.Fatalf("unexpired preview without payload: %v", err)
+		}
+	})
 	t.Run("digest cannot authorize an older revision", func(t *testing.T) {
 		f := newCacheEnableFixture(t, newSQLiteStore(t), "")
 		f.publish(t, f.payload(t, "Weekly sync"), `[]`)
