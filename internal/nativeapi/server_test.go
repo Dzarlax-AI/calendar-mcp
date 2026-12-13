@@ -17,6 +17,7 @@ import (
 )
 
 type testProvider struct {
+	attendees     []calendar.AttendeeV2
 	createRequest calendar.CreateEventRequestV2
 	updateRequest calendar.UpdateEventRequestV2
 	listCalls     int
@@ -47,7 +48,7 @@ func (*testProvider) Capabilities(context.Context, string) (calendar.CalendarCap
 }
 func (p *testProvider) ListEventsV2(context.Context, calendar.ListEventsRequestV2) (calendar.Page[calendar.EventV2], error) {
 	p.listCalls++
-	return calendar.Page[calendar.EventV2]{Items: []calendar.EventV2{{ID: "event-1", CalendarID: "google:primary", Provider: "google", Title: "Planning", Start: calendar.EventTime{DateTime: "2026-08-28T09:00:00Z", TimeZone: "UTC"}, End: calendar.EventTime{DateTime: "2026-08-28T10:00:00Z", TimeZone: "UTC"}}}, Complete: true}, nil
+	return calendar.Page[calendar.EventV2]{Items: []calendar.EventV2{{ID: "event-1", Attendees: p.attendees, CalendarID: "google:primary", Provider: "google", Title: "Planning", Start: calendar.EventTime{DateTime: "2026-08-28T09:00:00Z", TimeZone: "UTC"}, End: calendar.EventTime{DateTime: "2026-08-28T10:00:00Z", TimeZone: "UTC"}}}, Complete: true}, nil
 }
 func (*testProvider) GetEventV2(_ context.Context, ref calendar.EventRef) (*calendar.EventV2, error) {
 	return &calendar.EventV2{ID: ref.EventID, CalendarID: ref.CalendarID, Provider: "google", ETag: "created-etag", Start: calendar.EventTime{DateTime: "2026-08-29T09:00:00Z", TimeZone: "UTC"}, End: calendar.EventTime{DateTime: "2026-08-29T10:00:00Z", TimeZone: "UTC"}}, nil
@@ -831,4 +832,42 @@ func TestCachedEventsUsesPrimaryFlagFromValidatedProjection(t *testing.T) {
 	if w.Code != http.StatusOK || len(response.Items) != 1 || response.Items[0].CalendarID != id || strings.Contains(w.Body.String(), "self_response_status") {
 		t.Fatalf("response: %d %s", w.Code, w.Body.String())
 	}
+}
+
+func TestListedEventUsesVerifiedAccountResponse(t *testing.T) {
+	handler, provider, store := testHandler(t, true)
+	path := "/events?start=2026-08-28T00:00:00Z&end=2026-08-29T00:00:00Z"
+	self := calendar.AttendeeV2{PersonV2: calendar.PersonV2{Self: true}, Status: "declined"}
+	other := calendar.AttendeeV2{Status: "declined"}
+	check := func(want string, guests ...calendar.AttendeeV2) {
+		t.Helper()
+		provider.attendees = guests
+		w := request(handler, http.MethodGet, path, "native-token")
+		var response struct {
+			Items []struct {
+				calendar.EventV2
+				Response *string `json:"self_response_status"`
+			} `json:"items"`
+		}
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &response) != nil || len(response.Items) != 1 {
+			t.Fatalf("unexpected response: %s", w.Body.String())
+		}
+		e := response.Items[0]
+		if e.Title != "Planning" || len(e.Attendees) != len(guests) || (want == "" && e.Response != nil) || (want != "" && (e.Response == nil || *e.Response != want)) {
+			t.Fatalf("expected %q, got %s", want, w.Body.String())
+		}
+	}
+	check("", self)
+	if err := store.SetGooglePrimaryCalendar(t.Context(), "account", "primary"); err != nil {
+		t.Fatal(err)
+	}
+	check("", other)
+	check("", self, self)
+	check("")
+	for _, status := range []string{"accepted", "declined", "tentative", "needsAction"} {
+		self.Status = status
+		check(status, other, self)
+	}
+	self.Status = "unrecognized"
+	check("", self)
 }
