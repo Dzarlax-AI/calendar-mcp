@@ -91,6 +91,9 @@ describe("calendar mapping", () => {
     const values = [declined, accepted, unknown];
     expect(filterDeclinedEvents(values, true).map((item) => item.id)).toEqual(["accepted", "unknown"]);
     expect(filterDeclinedEvents(values, false)).toEqual(values);
+    const removed = ["deleted", "CANCELLED", "canceled"].map(status => ({ ...accepted, status }));
+    expect(filterDeclinedEvents([...values, ...removed], false)).toEqual(values);
+    expect(filterDeclinedEvents(removed, true)).toEqual([]);
   });
 
   it("filters persisted selections to readable calendars", () => {

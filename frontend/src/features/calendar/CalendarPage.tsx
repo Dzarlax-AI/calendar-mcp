@@ -225,7 +225,8 @@ export default function CalendarPage() {
   }, [eventsQuery.data, sortedSelectedCalendarIds, unavailableIds, disabledIds, staleIds]);
   const baseEventStatus = displayedSourceStatus ? summarizeEventSources(displayedSourceStatus) : null;
   const eventStatus = baseEventStatus?.kind === "syncing" && pollingCapped ? { ...baseEventStatus, kind: "stale" as const, label: "Sync paused; refresh to try again" } : baseEventStatus;
-  const visibleEventStatus = eventStatus?.kind === "updated" && !showUpdatedStatus ? null : eventStatus;
+  const quietSync = wideWeek && !showUpdatedStatus && eventStatus?.kind === "syncing";
+  const visibleEventStatus = quietSync || (eventStatus?.kind === "updated" && !showUpdatedStatus) ? null : eventStatus;
   const hasPendingSources = hasActiveEventSync(eventsQuery.data?.sources);
   const eventsById = useMemo(() => new Map(events.map((event) => [calendarEventKey(event), event])), [events]);
   const calendarById = useMemo(() => new Map(calendars.map((calendar) => [calendar.id, calendar])), [calendars]);
@@ -243,7 +244,7 @@ export default function CalendarPage() {
     return event ? [event] : [];
   }) : [];
   const trusted = eventsQuery.data?.complete && !eventsQuery.isError && !eventsQuery.isPlaceholderData &&
-    !eventsQuery.isFetching && selectedCalendarIds.length > 0 && selectedCalendarIds.every(id =>
+    !hasPendingSources && selectedCalendarIds.length > 0 && selectedCalendarIds.every(id =>
       !unavailableIds.has(id) && !staleIds.has(id) && eventsQuery.data?.sources?.some(source =>
         source.calendar_id === id && source.complete && !source.stale &&
         (source.valid_until ? Date.parse(source.valid_until) > now : !source.revision)));
@@ -502,7 +503,10 @@ export default function CalendarPage() {
     {wideWeek && <div className="week-toolbar">
       <button className="icon-button" aria-label="Toggle sidebar" aria-pressed={persistentSidebar}
         onClick={() => { if (drawer && compactViewport) { setMembers([]); setSurface({kind:"none"}); setSidebar(true); } else setSidebar(!sidebar); }}><PanelLeft size={19}/></button>
-      <strong>{miniCalendarDate.toLocaleDateString(undefined,{month:"long",year:"numeric"})}</strong>
+      <strong>{miniCalendarDate.toLocaleDateString(undefined,{month:"long",year:"numeric"})}
+        {(eventsQuery.isFetching || quietSync || refreshMutation.isPending) &&
+          <RefreshCw className="week-refresh spin" size={13} role="status" aria-label="Syncing"/>}
+      </strong>
       <button className="icon-button" aria-label="Previous period" onClick={() => navigate("prev")}><ChevronLeft size={18}/></button>
       <button className="button button-outline" onClick={() => navigate("today")}>Today</button>
       <button className="icon-button" aria-label="Next period" onClick={() => navigate("next")}><ChevronRight size={18}/></button>

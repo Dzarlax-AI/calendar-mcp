@@ -32,6 +32,7 @@ for (const viewport of primaryViewports) {
     await page.setViewportSize(viewport);
     await openCalendar(page);
     await expectNoHorizontalOverflow(page);
+    if (viewport.width >= 1081) await expect(page.locator(".week-now")).toHaveText("Now · 08:00");
     if (viewport.width < 1440) await expect(page.getByRole("button", { name: "Choose calendars" })).toBeVisible();
     else await expect(page.getByRole("button", { name: "Manage" })).toBeVisible();
     await expect(page.locator(".calendar-screen")).toHaveScreenshot(`calendar-populated-${viewport.name}.png`, { animations: "disabled" });
