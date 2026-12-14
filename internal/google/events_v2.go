@@ -196,10 +196,17 @@ func newGoogleSeriesCache() *googleSeriesCache {
 // NewGatewayEventListing scopes recurring master evidence to one snapshot.
 // The worker calls it once and walks the continuation sequentially.
 func (p *Provider) NewGatewayEventListing() func(context.Context, calendar.ListEventsRequestV2) (calendar.Page[calendar.EventV2], error) {
+	list, _ := p.NewGatewaySeriesListing()
+	return list
+}
+
+// The classifier is scoped to this listing, including masters fetched outside
+// the requested window and explicit provider 404s. It performs no I/O.
+func (p *Provider) NewGatewaySeriesListing() (func(context.Context, calendar.ListEventsRequestV2) (calendar.Page[calendar.EventV2], error), func([]calendar.EventV2) bool) {
 	cache := newGoogleSeriesCache()
 	return func(ctx context.Context, request calendar.ListEventsRequestV2) (calendar.Page[calendar.EventV2], error) {
 		return p.listBothViews(ctx, request, cache)
-	}
+	}, cache.classify
 }
 
 func (p *Provider) listBothViews(ctx context.Context, request calendar.ListEventsRequestV2, snapshot *googleSeriesCache) (calendar.Page[calendar.EventV2], error) {

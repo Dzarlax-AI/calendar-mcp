@@ -86,3 +86,63 @@ func (p *Provider) PublicationSeries(ctx context.Context, id, cursor string, pre
 	}
 	return nil, "", syncProtocolError(nil)
 }
+
+func (c *googleSeriesCache) classify(events []calendar.EventV2) bool {
+	complete := true
+	for i := range events {
+		e := &events[i]
+		id := strings.TrimPrefix(e.RecurringEventID, "google:")
+		if id == "" || e.Status == "cancelled" {
+			continue
+		}
+		if master, ok := c.masters[id]; ok {
+			e.InstanceKind = "occurrence"
+			if googleInstanceDiffers(master, *e) {
+				e.InstanceKind = "exception"
+			}
+		} else if c.unavailable[id] {
+			e.InstanceKind = calendar.OrphanOccurrence
+		} else {
+			complete = false
+		}
+	}
+	return complete
+}
+
+// ClassifyPublication resolves only parents missing from the incremental feed.
+// A missing row in a local window alone never proves a provider deletion.
+func (p *Provider) ClassifyPublication(ctx context.Context, raw string, events, extra []calendar.EventV2) (bool, error) {
+	c := newGoogleSeriesCache()
+	for _, e := range extra {
+		if e.Status != "cancelled" && (e.InstanceKind == "seriesMaster" || len(e.Recurrence) > 0) {
+			c.masters[strings.TrimPrefix(e.ID, "google:")] = e
+		}
+	}
+	budget := 32
+	for _, e := range events {
+		id := strings.TrimPrefix(e.RecurringEventID, "google:")
+		if id == "" || c.unavailable[id] || e.Status == "cancelled" {
+			continue
+		}
+		if _, ok := c.masters[id]; ok {
+			continue
+		}
+		if budget == 0 {
+			break
+		}
+		budget--
+		m, err := p.getEventV2(ctx, calendar.EventRef{CalendarID: raw, EventID: id}, e.Start.TimeZone, false)
+		if err != nil {
+			var api *googleapi.Error
+			if errors.As(err, &api) && api.Code == http.StatusNotFound {
+				c.unavailable[id] = true
+				continue
+			}
+			return false, err
+		}
+		if m != nil && m.ID == id && m.Status != "cancelled" {
+			c.masters[id] = *m
+		}
+	}
+	return c.classify(events), nil
+}

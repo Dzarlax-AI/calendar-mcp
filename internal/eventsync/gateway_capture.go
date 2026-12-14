@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"log"
 	"time"
 
 	"calendar-mcp/internal/calendar"
@@ -31,7 +32,13 @@ func RefreshGatewayPublication(ctx context.Context, store *storage.Store, provid
 	}
 	listPage := list.ListEventsV2
 	maxPages := 128
+	var classify func([]calendar.EventV2) bool
 	if listing, ok := provider.(interface {
+		NewGatewaySeriesListing() (func(context.Context, calendar.ListEventsRequestV2) (calendar.Page[calendar.EventV2], error), func([]calendar.EventV2) bool)
+	}); ok && store.ShadowReads() {
+		listPage, classify = listing.NewGatewaySeriesListing()
+		maxPages = 2*maxPages - 1
+	} else if listing, ok := provider.(interface {
 		NewGatewayEventListing() func(context.Context, calendar.ListEventsRequestV2) (calendar.Page[calendar.EventV2], error)
 	}); ok {
 		listPage = listing.NewGatewayEventListing()
@@ -89,7 +96,20 @@ func RefreshGatewayPublication(ctx context.Context, store *storage.Store, provid
 		if page.NextPageToken == "" {
 			// Graph can attest cancellations for a known master. Its views
 			// do not attest deleted single events or missing entire series.
-			return store.PublishGatewayEvents(ctx, ticket, items, provider.Name() != "microsoft", observed, now().UTC(), verifiedSeries)
+			if err := store.PublishGatewayEvents(ctx, ticket, items, provider.Name() != "microsoft", observed, now().UTC(), verifiedSeries); err != nil {
+				return err
+			}
+			if classify != nil {
+				if err := store.ClassifyShadowSeries(ctx, ticket, classify, now().UTC()); err != nil && !errors.Is(err, storage.ErrAuthorityChanged) {
+					log.Print("calendar shadow series comparison unavailable")
+				}
+			}
+			if store.ShadowReads() && (classify != nil || provider.Name() == "apple") {
+				if err := store.CompareShadowGateway(ctx, ticket.State.CalendarID, now().UTC()); err != nil {
+					log.Print("calendar shadow gateway comparison unavailable")
+				}
+			}
+			return nil
 		}
 		if len(page.NextPageToken) > 8192 || seenPages[page.NextPageToken] {
 			return errors.New("invalid provider projection continuation")

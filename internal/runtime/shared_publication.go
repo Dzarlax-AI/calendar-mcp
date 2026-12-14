@@ -27,6 +27,7 @@ func refreshSharedPublication(ctx context.Context, store *storage.Store, factory
 		in.VerifiedSeries = nil
 		return store.PublishCalendar(ctx, in, time.Now().UTC())
 	}
+	var classified bool
 	var extra []calendar.EventV2
 	if in.Provider == "microsoft" && in.Unchanged {
 		extra = in.Previous
@@ -49,6 +50,13 @@ func refreshSharedPublication(ctx context.Context, store *storage.Store, factory
 			PublicationSeries(context.Context, string, string, []calendar.EventV2) ([]calendar.EventV2, string, error)
 		}:
 			extra, in.SeriesCursor, err = p.PublicationSeries(ctx, raw, in.SeriesCursor, in.Previous)
+			if err == nil {
+				if classifier, ok := provider.(interface {
+					ClassifyPublication(context.Context, string, []calendar.EventV2, []calendar.EventV2) (bool, error)
+				}); ok {
+					classified, err = classifier.ClassifyPublication(ctx, raw, in.Events, extra)
+				}
+			}
 		case interface {
 			PublicationMasters(context.Context, string, time.Time, time.Time, []calendar.EventV2) ([]calendar.EventV2, error)
 		}:
@@ -62,6 +70,9 @@ func refreshSharedPublication(ctx context.Context, store *storage.Store, factory
 	}
 	if err = mergePublicationSeries(&in, extra); err != nil {
 		return err
+	}
+	if in.Provider == "google" {
+		in.SeriesComplete = classified
 	}
 	return store.PublishCalendar(ctx, in, time.Now().UTC())
 }

@@ -63,6 +63,12 @@ func (s *Store) publishGatewayWriteReceipt(ctx context.Context, tx *sql.Tx, oper
 	if err != nil {
 		return err
 	}
+	seriesWrite := scope.Scope == calendar.ScopeSeries || scope.Scope == calendar.ScopeFollowing
+	if seriesWrite && s.Publishes() {
+		if err := s.clearSeriesChanges(ctx, tx, scope, grants[scope.CalendarID]); err != nil {
+			return err
+		}
+	}
 	for _, point := range points {
 		current, err := s.gatewayCalendarGrants(ctx, tx, now, point.calendarID)
 		if err != nil {
@@ -83,8 +89,18 @@ func (s *Store) publishGatewayWriteReceipt(ctx context.Context, tx *sql.Tx, oper
 			}
 			eventID = row.ID
 		}
-		if err = s.recordPublicationChange(ctx, tx, point.calendarID, eventID, point.event); err != nil {
-			return err
+		if s.Publishes() && !seriesWrite && !row.Master && (scope.Scope == calendar.ScopeSingle || scope.Kind == "create" || scope.Kind == "import") {
+			if err = s.recordPublicationChange(ctx, tx, point.calendarID, eventID, point.event); err != nil {
+				return err
+			}
+			b, err := s.publicationBinding(ctx, tx, point.calendarID)
+			if err != nil {
+				return err
+			}
+			// Bridge only this reservation and release. Earlier unverified writes stay fenced.
+			if _, err = tx.ExecContext(ctx, s.query("UPDATE calendar_publications SET mutation_epoch=? WHERE calendar_id=? AND binding=? AND grant_revision=? AND mutation_epoch=?"), b.epoch, point.calendarID, b.key, grant.Revision, b.epoch-2); err != nil {
+				return err
+			}
 		}
 		epoch, err := s.gatewayMutationEpoch(ctx, tx, point.calendarID)
 		if err != nil {
