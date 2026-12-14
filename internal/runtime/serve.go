@@ -153,9 +153,8 @@ func Serve(_ context.Context) error {
 		mux.Handle("/mcp/", http.NotFoundHandler())
 	}
 	if (cfg.NativeAppToken != "" || cfg.ReadOnlyToken != "") && platformStore != nil {
-		// Keep existing native reads and writes on appService. Only the dedicated
-		// cached-events route receives a projection-aware clone, so it cannot
-		// trigger provider reads even when cache synchronization is partial.
+		// Projection reads never contact providers. Native writes use the same
+		// clone for reconciliation, while legacy GET /events stays live.
 		var cachedEventsApp *application.Service
 		if cfg.EventReadModelEnabled {
 			cachedEventsApp = appService.CloneWithEventReadModel(platformStore, eventReadModelWindow(cfg, time.Now().UTC()))

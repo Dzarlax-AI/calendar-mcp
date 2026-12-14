@@ -871,3 +871,44 @@ func TestListedEventUsesVerifiedAccountResponse(t *testing.T) {
 	self.Status = "unrecognized"
 	check("", self)
 }
+
+func TestAgendaProjection(t *testing.T) {
+	handler, p, store := testHandler(t, true)
+	const path = "/agenda?start=2026-08-28T00:00:00Z&end=2026-08-29T00:00:00Z"
+	get := func(url string, want int) string {
+		t.Helper()
+		w := request(handler, "GET", url, "native-token")
+		if w.Code != want {
+			t.Fatalf("%s: %d %s", url, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	if request(handler, "GET", path, "read-only-token").Code != 401 {
+		t.Fatal("wrong token accepted")
+	}
+	get(path+"&calendar_id=unknown", 403)
+	get(path+"&view=other", 400)
+	if !strings.Contains(get(path, 200), `"complete":false`) {
+		t.Fatal("unwarmed source complete")
+	}
+	prepareCachedCalendarWithWindow(t, store, "google:primary", storage.SyncWindow{Start: time.Date(2026, 8, 27, 0, 0, 0, 0, time.UTC), End: time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)}, "")
+	event := calendar.EventV2{ID: "timed", CalendarID: "google:primary", Provider: "google", Title: "Planning", Description: "details", ETag: "revision", Start: calendar.EventTime{TimeZone: "UTC", DateTime: "2026-08-28T09:00:00Z"}, End: calendar.EventTime{TimeZone: "UTC", DateTime: "2026-08-28T10:00:00Z"}}
+	if err := store.UpsertCachedEvent(t.Context(), event, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	full := get(path, 200)
+	summary := get(path+"&view=summary", 200)
+	if !strings.Contains(full, "details") || !strings.Contains(full, "revision") || strings.Contains(full, `"complete":false`) || !strings.Contains(summary, "google:timed") || strings.Contains(summary, "details") || strings.Contains(summary, "revision") {
+		t.Fatalf("full=%s summary=%s", full, summary)
+	}
+	if !strings.Contains(get(strings.Replace(path, "08-29", "09-03", 1), 200), `"complete":false`) {
+		t.Fatal("uncovered range complete")
+	}
+	if err := store.SetCalendarEnabled(t.Context(), "google:primary", false, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	get(path+"&calendar_id=google:primary", 403)
+	if p.listCalls+p.calendarCalls != 0 {
+		t.Fatal("provider called")
+	}
+}
