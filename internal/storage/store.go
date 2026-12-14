@@ -185,6 +185,7 @@ func validateMigrationSchema(ctx context.Context, db interface {
 		{`SELECT content_revision, mutation_epoch FROM gateway_event_publications WHERE 1=0`, "gateway publication schema is missing"},
 		{`SELECT event_id, series_id, oversized FROM gateway_event_rows WHERE 1=0`, "gateway event schema is missing"},
 		{`SELECT generation, grant_revision, expires_ms FROM calendar_publication_leases WHERE 1=0`, "publication leases are missing"},
+		{`SELECT id, owner_login, token_hash, created_ms, revoked_ms, name FROM native_devices WHERE 1=0`, "device schema is missing"},
 		{`SELECT binding, revision,due_at, series_cursor, input_hash FROM calendar_publications WHERE 1=0`, "calendar publication schema is missing"},
 		{`SELECT event_id, payload_json FROM calendar_publication_events WHERE 1=0`, "published rows are missing"},
 		{`SELECT generation, binding FROM calendar_publication_changes WHERE 1=0`, "publication changes are missing"},
@@ -262,6 +263,8 @@ func migrationName(version int) string {
 		return "sync_stop_request"
 	case 29:
 		return "cached_detail_authority"
+	case 32:
+		return "native_devices"
 	case 31:
 		return "calendar_publications"
 	case 30:

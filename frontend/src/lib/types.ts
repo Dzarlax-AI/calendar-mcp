@@ -88,6 +88,7 @@ export type Bootstrap = {
   settings: Settings;
   capabilities?: Record<string, RawCalendarCapabilities>;
   diagnostics_operator?: boolean;
+  device_admin?: boolean;
 };
 
 export type SyncDiagnosticObject = {

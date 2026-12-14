@@ -6,7 +6,7 @@ import (
 	"calendar-mcp/internal/calendar"
 )
 
-const SchemaVersion = 31
+const SchemaVersion = 32
 
 type Connection struct {
 	ID, Provider, AccountFingerprint, DisplayName, Status string

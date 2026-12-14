@@ -163,7 +163,7 @@ func Serve(_ context.Context) error {
 		if cfg.EventReadModelEnabled {
 			cachedEventsApp = appService.CloneWithEventReadModel(platformStore, eventReadModelWindow(cfg, time.Now().UTC()))
 		}
-		mux.Handle("/api/native/v1/", http.StripPrefix("/api/native/v1", nativeapi.New(nativeapi.Config{App: appService, CachedEventsApp: cachedEventsApp, Store: platformStore, Token: cfg.NativeAppToken, ReadOnlyToken: cfg.ReadOnlyToken, WritesEnabled: cfg.NativeAppWritesEnabled}).Handler()))
+		mux.Handle("/api/native/v1/", http.StripPrefix("/api/native/v1", nativeapi.New(nativeapi.Config{DeviceAdmins: deviceAdmins(cfg), App: appService, CachedEventsApp: cachedEventsApp, Store: platformStore, Token: cfg.NativeAppToken, ReadOnlyToken: cfg.ReadOnlyToken, WritesEnabled: cfg.NativeAppWritesEnabled}).Handler()))
 	}
 	if platformStore != nil {
 		publicURL := strings.TrimSuffix(cfg.PublicURL, "/")
@@ -211,6 +211,13 @@ func runtimeMCPReader(cfg *config.Config, store *storage.Store, cipher *credenti
 	return cachedpages.NewService(store, cipher, cachedpages.Options{Now: now, ExcludeCalendarIDs: cfg.ExcludeCalendarIDs, IncludeImportedCalendars: cfg.IncludeImportedCalendars, WindowAt: func(anchor time.Time) storage.SyncWindow { return eventReadModelWindow(cfg, anchor) }})
 }
 
+func deviceAdmins(cfg *config.Config) []string {
+	if cfg.NativeAppToken == "" || !cfg.TrustForwardAuth || cfg.UIAllowUnauthenticated {
+		return nil
+	}
+	return cfg.DeviceAdmins
+}
+
 func webRuntimeConfig(cfg *config.Config, appService *application.Service, onProvidersChanged func([]calendar.Provider)) web.Config {
 	return webRuntimeConfigAt(cfg, appService, onProvidersChanged, time.Now().UTC())
 }
@@ -222,7 +229,7 @@ func webRuntimeConfigAt(cfg *config.Config, appService *application.Service, onP
 		window = eventReadModelWindow(cfg, anchor)
 	}
 	return web.Config{
-		PublicURL: cfg.PublicURL, TrustForwardAuth: cfg.TrustForwardAuth, AllowUnauthenticated: cfg.UIAllowUnauthenticated, RawArtifactOperators: cfg.UIRawArtifactUsers,
+		PublicURL: cfg.PublicURL, TrustForwardAuth: cfg.TrustForwardAuth, AllowUnauthenticated: cfg.UIAllowUnauthenticated, RawArtifactOperators: cfg.UIRawArtifactUsers, DeviceAdmins: deviceAdmins(cfg),
 		MCPAPIKey: cfg.APIKey, LegacyAPIKeyConfigured: cfg.LegacyAPIKey != "",
 		GoogleConfigured: cfg.GoogleClientID != "", MicrosoftConfigured: cfg.MS365ClientID != "", AppleCalDAVURL: cfg.AppleCalDAVURL,
 		ApplicationService: appService, EventReadModelEnabled: &eventReadModelEnabled, EventReadModelWindow: window,

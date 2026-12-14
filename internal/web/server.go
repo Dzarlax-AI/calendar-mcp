@@ -38,6 +38,7 @@ type Config struct {
 	PublicURL              string
 	TrustForwardAuth       bool
 	AllowUnauthenticated   bool
+	DeviceAdmins           []string
 	RawArtifactOperators   []string
 	MCPAPIKey              string
 	LegacyAPIKeyConfigured bool
@@ -146,6 +147,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /privacy", http.HandlerFunc(s.publicPage("privacy")))
 	mux.Handle("GET /terms", http.HandlerFunc(s.publicPage("terms")))
 	mux.Handle("GET /oauth/{provider}/callback", http.HandlerFunc(s.oauthCallback))
+	mux.Handle("GET /api/ui/devices", noStore(s.uiProtected(http.HandlerFunc(s.devices))))
+	mux.Handle("POST /api/ui/devices", noStore(s.uiProtected(s.jsonMutating(http.HandlerFunc(s.devices)))))
+	mux.Handle("DELETE /api/ui/devices/{id}", noStore(s.uiProtected(s.jsonMutating(http.HandlerFunc(s.devices)))))
 	mux.Handle("GET /api/ui/bootstrap", noStore(s.uiProtected(http.HandlerFunc(s.bootstrap))))
 	mux.Handle("GET /api/ui/control-plane", noStore(s.uiProtected(http.HandlerFunc(s.controlPlane))))
 	mux.Handle("GET /api/ui/runs/{id}/preview", noStore(s.uiProtected(http.HandlerFunc(s.syncRunPreview))))

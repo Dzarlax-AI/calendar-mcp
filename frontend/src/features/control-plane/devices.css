@@ -1,0 +1,7 @@
+.dayline-devices { grid-column: 1/-1; min-width: 0; font-size: 13px; }
+.dayline-devices p { color: #52627a; line-height: 1.45; margin: 6px 0; }
+.dayline-devices .device-line { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-bottom: 12px; }
+.device-line .field, .device-entry > div { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.device-line .field input { min-width: 0; }
+.dayline-devices .device-entry { border-top: 1px solid #dfe5ee; padding-top: 12px; align-items: center; }
+.dayline-devices [role=status] { font-weight: 600; }

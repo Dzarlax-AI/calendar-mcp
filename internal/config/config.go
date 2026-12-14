@@ -30,6 +30,7 @@ type Config struct {
 	PublicURL              string
 	TrustForwardAuth       bool
 	UIAllowUnauthenticated bool
+	DeviceAdmins           []string
 	UIRawArtifactUsers     []string
 	// NativeAppToken is a dedicated bearer token for the native app API. It is
 	// deliberately distinct from MCP and internal REST API keys; writes require
@@ -87,6 +88,7 @@ func Load() *Config {
 		PublicURL:              envStr("CALENDAR_PUBLIC_URL", ""),
 		TrustForwardAuth:       envBool("UI_TRUST_FORWARD_AUTH", false),
 		UIAllowUnauthenticated: envBool("UI_ALLOW_UNAUTHENTICATED", false),
+		DeviceAdmins:           envList("DAYLINE_DEVICE_ADMINS"),
 		UIRawArtifactUsers:     envList("UI_RAW_ARTIFACT_USERS"),
 		NativeAppToken:         envStr("NATIVE_APP_TOKEN", ""),
 		ReadOnlyToken:          envStr("READ_ONLY_TOKEN", ""),
