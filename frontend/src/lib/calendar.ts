@@ -246,5 +246,6 @@ export function formatEventDate(event: EventRecord, locale?: Intl.LocalesArgumen
 }
 
 export function filterDeclinedEvents(events: EventRecord[], hideDeclined: boolean): EventRecord[] {
-  return hideDeclined ? events.filter((event) => event.selfResponseStatus !== "declined") : events;
+  return events.filter(event => !["cancelled", "canceled", "deleted"].includes(event.status?.toLowerCase() ?? "") &&
+    (!hideDeclined || event.selfResponseStatus?.toLowerCase() !== "declined"));
 }

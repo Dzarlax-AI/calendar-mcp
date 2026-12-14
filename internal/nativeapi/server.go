@@ -47,6 +47,7 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET /agenda", s.authorized(s.token, http.HandlerFunc(s.agenda)))
 		mux.Handle("GET /events", s.authorized(s.token, http.HandlerFunc(s.events)))
 		if s.writesEnabled {
+			mux.Handle("PUT /display", s.authorized(s.token, http.HandlerFunc(s.updateDisplay)))
 			mux.Handle("POST /events", s.authorized(s.token, http.HandlerFunc(s.createEvent)))
 			mux.Handle("PATCH /events/{calendar_id}/{event_id}", s.authorized(s.token, http.HandlerFunc(s.updateEvent)))
 		}
@@ -373,7 +374,7 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "calendar data is unavailable")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"calendars": items})
+	s.writeWithDisplay(w, r, map[string]any{"calendars": items})
 }
 
 type agendaSource struct {
@@ -557,7 +558,7 @@ func (s *Server) readProjection(w http.ResponseWriter, r *http.Request, agenda b
 			}
 			items = append(items, listedEvent{EventV2: e, SelfResponseStatus: response})
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"items": items, "sources": sources, "complete": complete})
+		s.writeWithDisplay(w, r, map[string]any{"items": items, "sources": sources, "complete": complete})
 		return
 	}
 	items := make([]nativeEvent, 0, len(events))

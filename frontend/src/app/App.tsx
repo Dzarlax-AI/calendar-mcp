@@ -13,7 +13,7 @@ const ControlPlanePage = lazy(() => import("../features/control-plane/ControlPla
 const DiagnosticsPage = lazy(() => import("../features/diagnostics/DiagnosticsPage"));
 
 export function useBootstrap() {
-  return useQuery({ queryKey: ["bootstrap"], queryFn: getBootstrap, retry: (failureCount, error) => !isSessionExpiredError(error) && failureCount < 2 });
+  return useQuery({ queryKey: ["bootstrap"], queryFn: getBootstrap, refetchOnWindowFocus: "always", retry: (failureCount, error) => !isSessionExpiredError(error) && failureCount < 2 });
 }
 
 const navItems = [

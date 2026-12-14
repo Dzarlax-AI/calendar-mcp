@@ -103,16 +103,18 @@ export function WeekPlan({ events, schedule, calendars, select, date, now, jump 
       {days.map((d,i) => {
         const today = sameDay(d,new Date(now));
         const rows = events.filter(e => start(e) < +midnight(d,1) && end(e) > +d).sort((a,b) => start(a)-start(b));
-        if (i && !rows.length) return null;
+        if (i && !today && !rows.length) return null;
         const isPast = (e: EventRecord) => today && !e.allDay && end(e) <= now;
         const past = rows.filter(isPast);
         const remaining = rows.filter(e => !isPast(e));
         const gaps = !i && schedule ? slots(schedule,d,now) : [];
         const row = (e: EventRecord) => <MeetingRow key={calendarEventKey(e)} event={e} calendars={calendars} select={select}/>;
-        const entries = remaining.map(e => ({ at:start(e), node:row(e) }));
+        const entries = remaining.filter(e => !e.allDay).map(e => ({ at:start(e), node:row(e) }));
         for (const g of gaps) entries.push({ at:g.from, node:<div key={g.from} className="week-free">{time(g.from)}–{time(g.to)} · {duration(g.to-g.from)} free</div> });
         return <section key={+d}><h3>{today ? "Today, " : ""}{d.toLocaleDateString(undefined, {weekday:today ? undefined : "short", month:"short", day:"numeric"})}</h3>
           <small>{remaining.length} events{gaps.length ? " · " + duration(gaps.reduce((sum,g) => sum + g.to-g.from,0)) + " free" : ""}</small>
+          {remaining.filter(e => e.allDay).map(row)}
+          {today && <div className="week-now">Now · {time(now)}</div>}
           {entries.sort((a,b) => a.at-b.at).map(e => e.node)}
           {!!past.length && <><button className="week-earlier" aria-expanded={earlier} onClick={() => setEarlier(!earlier)}>Earlier ({past.length})</button>{earlier && past.map(row)}</>}
         </section>;
