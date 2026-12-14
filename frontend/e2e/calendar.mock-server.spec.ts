@@ -4,7 +4,7 @@ test("local mock workbench serves the Calendar route without an authenticated ba
   await page.goto("/app");
 
   await expect(page.getByText("Mock data", { exact: true })).toBeVisible();
-  await expect(page.getByText(/Design review/)).toBeVisible();
+  await expect(page.locator(".fc-timegrid-event", { hasText: "Design review" })).toBeVisible();
   await expect(page.getByRole("button", { name: "New event" }).first()).toBeEnabled();
 });
 

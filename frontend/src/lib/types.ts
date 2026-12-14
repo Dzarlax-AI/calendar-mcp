@@ -158,6 +158,8 @@ export type RecurrenceInfo = {
 };
 
 export type EventRecord = {
+  status?: string;
+  transparency?: string;
   id: string;
   calendarId: string;
   title: string;
