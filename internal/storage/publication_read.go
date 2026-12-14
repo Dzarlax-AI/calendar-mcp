@@ -303,18 +303,8 @@ func (s *Store) comparePublication(ctx context.Context, ids []string, start, end
 		log.Print("calendar shadow comparison unavailable")
 		return
 	}
-	index := func(events []calendar.EventV2) map[string]string {
-		out := make(map[string]string, len(events))
-		for _, e := range events {
-			row, err := publicationRow(e.CalendarID, e.Provider, e)
-			if err != nil || row.Master || row.Cancelled {
-				continue
-			}
-			out[e.CalendarID+"\x00"+row.ID] = digestPublication(row.Payload)
-		}
-		return out
-	}
-	left, right := index(rows), index(published)
+	left := publicationComparisonIndex(rows, statuses)
+	right := publicationComparisonIndex(published, sources)
 	missing, changed, extra := 0, 0, 0
 	for id, value := range left {
 		if got, ok := right[id]; !ok {
@@ -338,4 +328,26 @@ func (s *Store) comparePublication(ctx context.Context, ids []string, start, end
 		return n
 	}
 	log.Printf("calendar shadow missing=%d changed=%d extra=%d ready_before=%d ready_after=%d duration_ms=%d", missing, changed, extra, ready(statuses), ready(sources), time.Since(began).Milliseconds())
+}
+
+// Legacy sync payloads omit provider and use raw event IDs. Use the
+// authorized source for that calendar when normalizing either representation.
+func publicationComparisonIndex(events []calendar.EventV2, sources []CachedSourceStatus) map[string]string {
+	providers := make(map[string]string, len(sources))
+	for _, source := range sources {
+		providers[source.CalendarID] = source.Provider
+	}
+	out := make(map[string]string, len(events))
+	for _, e := range events {
+		provider := e.Provider
+		if provider == "" {
+			provider = providers[e.CalendarID]
+		}
+		row, err := publicationRow(e.CalendarID, provider, e)
+		if err != nil || row.Master || row.Cancelled {
+			continue
+		}
+		out[e.CalendarID+"\x00"+row.ID] = digestPublication(row.Payload)
+	}
+	return out
 }
