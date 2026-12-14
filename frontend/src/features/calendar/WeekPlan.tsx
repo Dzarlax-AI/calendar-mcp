@@ -20,8 +20,11 @@ export function slots(events: EventRecord[], day: Date, now: number) {
   const add = (to: number) => {
     if (to - cursor >= 1800000) result.push({ from: cursor, to });
   };
-  const busy = events.filter(e => e.selfResponseStatus !== "declined" && e.transparency !== "transparent" &&
-    (!e.allDay || e.transparency === "opaque") && !["cancelled", "canceled"].includes(e.status ?? ""));
+  const busy = events.filter(e => {
+    const transparency = e.transparency?.toLowerCase();
+    return e.selfResponseStatus?.toLowerCase() !== "declined" && transparency !== "transparent" &&
+      (!e.allDay || transparency === "opaque") && !["cancelled", "canceled"].includes(e.status?.toLowerCase() ?? "");
+  });
   for (const e of busy.sort((a,b) => start(a) - start(b))) {
     if (!(end(e) > start(e))) return [];
     if (end(e) <= cursor || start(e) >= until) continue;

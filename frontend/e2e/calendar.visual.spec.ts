@@ -41,7 +41,7 @@ for (const viewport of primaryViewports) {
     await page.setViewportSize(viewport);
     await openCalendar(page);
     await page.getByText("Quarterly planning with a deliberately long title", { exact: false }).first().click();
-    const eventSurface = viewport.width < 1440
+    const eventSurface = viewport.width < 1081
       ? page.getByRole("dialog", { name: "Event details" })
       : page.getByRole("complementary", { name: "Event details" });
     await expect(eventSurface).toBeVisible();
@@ -63,9 +63,7 @@ for (const viewport of primaryViewports) {
     await expectNoHorizontalOverflow(page);
     await expect(dialog).toHaveScreenshot(`calendar-create-${viewport.name}.png`, { animations: "disabled" });
     await page.getByRole("button", { name: "Close dialog" }).click();
-    if (viewport.width < 1440) {
-      await page.getByRole("button", { name: /Choose calendars|Calendars/ }).first().click();
-    }
+    await page.getByRole("button", { name: "Choose calendars", exact: true }).click();
     await expect(page.getByText("Imported calendar with a very long disabled label")).toBeVisible();
     await expect(page.getByLabel(/Imported calendar.*calendar/)).toBeDisabled();
     await expectNoHorizontalOverflow(page);
@@ -143,13 +141,20 @@ for (const width of [560, 561, 820, 821, 1080, 1081, 1439, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await openCalendar(page);
     await expectNoHorizontalOverflow(page);
-    if (width < 1440) {
+    if (width < 1081) {
       await page.getByRole("button", { name: "Choose calendars" }).click();
       const dialog = page.getByRole("dialog", { name: "Calendar" });
       await expect(dialog).toBeVisible();
       await expect(dialog).toHaveCSS("position", "fixed");
     } else {
-      await expect(page.getByRole("complementary", { name: "Calendar filters" })).toBeVisible();
+      const sidebar = page.getByRole("complementary", { name: "Calendar filters" });
+      await expect(sidebar).toBeVisible();
+      await expect(sidebar.getByRole("button", { name: /Calendars ·/ })).toBeVisible();
+      await page.getByRole("button", { name: "Choose calendars" }).click();
+      await expect(sidebar.getByLabel(/Imported calendar.*calendar/)).toBeDisabled();
+      await sidebar.getByRole("button", { name: "Agenda" }).click();
+      await expect(sidebar.getByRole("button", { name: /Calendars ·/ })).toBeVisible();
+      await expectNoHorizontalOverflow(page);
     }
   });
 }

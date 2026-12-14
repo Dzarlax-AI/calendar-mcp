@@ -16,6 +16,11 @@ describe("week planner", () => {
     expect(slots(schedule,monday,at(8))).toEqual([{from:at(14), to:at(18)}]);
     expect(slots(schedule,monday,at(17)+31*60000)).toEqual([]);
   });
+  it("accepts iCalendar status and transparency in uppercase", () => {
+    expect(slots([event("free",9,12,{transparency:"TRANSPARENT"}), event("gone",12,18,{status:"CANCELLED"})],
+      monday,at(8))).toEqual([{from:at(9),to:at(18)}]);
+    expect(slots([event("away",0,24,{allDay:true,start:"2026-12-14",end:"2026-12-15",transparency:"OPAQUE"})],monday,at(8))).toEqual([]);
+  });
   it("clips overnight events and respects blocking all-day events", () => {
     expect(slots([event("night",-1,10)],monday,at(7))).toEqual([{from:at(10),to:at(18)}]);
     expect(slots([event("away",0,24,{allDay:true,start:"2026-12-14",end:"2026-12-15",transparency:"opaque"})],monday,at(8))).toEqual([]);
