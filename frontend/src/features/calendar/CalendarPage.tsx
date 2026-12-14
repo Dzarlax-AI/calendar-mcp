@@ -8,7 +8,8 @@ import listPlugin from "@fullcalendar/list";
 import interactionPlugin from "@fullcalendar/interaction";
 import type { DatesSetArg, EventClickArg, EventContentArg, EventDropArg, DateSelectArg } from "@fullcalendar/core";
 import type { EventResizeDoneArg } from "@fullcalendar/interaction";
-import { AlignLeft, CalendarDays, ChevronLeft, ChevronRight, Clock3, ListFilter, MapPin, MoreHorizontal, Plus, RefreshCw, Video, X } from "lucide-react";
+import { WeekPlan, MeetingRow, sameDay, time, weekCards } from "./WeekPlan";
+import { PanelLeft, Search, AlignLeft, CalendarDays, ChevronLeft, ChevronRight, Clock3, ListFilter, MapPin, MoreHorizontal, Plus, RefreshCw, Video, X } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import { useBootstrapData } from "../../app/App";
 import { useSourceAuthority } from "../../app/sourceAuthority";
@@ -132,7 +133,22 @@ export default function CalendarPage() {
   });
   // Surface state is intentionally serializable: future deep-link support can
   // map date/view/filter/event without introducing a second ownership model.
-  const compactLayout = useMediaQuery(COMPACT_LAYOUT_QUERY);
+  const wideWeek = useMediaQuery("(min-width: 1081px)") && view === "timeGridWeek";
+  const compactViewport = useMediaQuery(COMPACT_LAYOUT_QUERY);
+  const compactLayout = compactViewport && !wideWeek;
+  const [sidebar, setSidebar] = useState(true);
+  const [filters, setFilters] = useState(false);
+  const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [members, setMembers] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!wideWeek) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, [wideWeek]);
   const narrowCalendarLayout = useMediaQuery(NARROW_CALENDAR_QUERY);
   const phoneCalendarLayout = useMediaQuery(PHONE_CALENDAR_QUERY);
   const [surface, setSurface] = useState<Surface>({ kind: "none" });
@@ -213,7 +229,43 @@ export default function CalendarPage() {
   const hasPendingSources = hasActiveEventSync(eventsQuery.data?.sources);
   const eventsById = useMemo(() => new Map(events.map((event) => [calendarEventKey(event), event])), [events]);
   const calendarById = useMemo(() => new Map(calendars.map((calendar) => [calendar.id, calendar])), [calendars]);
-  const calendarEvents = useMemo(() => events.map((event) => toCalendarEvent(event, calendarById.get(event.calendarId))), [events, calendarById]);
+  const matches = useMemo(() => {
+    const term = query.trim().toLocaleLowerCase();
+    if (!wideWeek || !term) return events;
+    return events.filter(e => [e.title, e.location, calendarById.get(e.calendarId)?.name]
+      .some(value => value?.toLocaleLowerCase().includes(term)));
+  }, [events, wideWeek, query, calendarById]);
+  const calendarEvents = useMemo(() => wideWeek ? weekCards(matches, calendarById, expanded)
+    : events.map(event => toCalendarEvent(event, calendarById.get(event.calendarId))),
+    [wideWeek, matches, expanded, events, calendarById]);
+  const group = wideWeek && surface.kind === "none" ? members.flatMap(id => {
+    const event = eventsById.get(id);
+    return event ? [event] : [];
+  }) : [];
+  const trusted = eventsQuery.data?.complete && !eventsQuery.isError && !eventsQuery.isPlaceholderData &&
+    !eventsQuery.isFetching && selectedCalendarIds.length > 0 && selectedCalendarIds.every(id =>
+      !unavailableIds.has(id) && !staleIds.has(id) && eventsQuery.data?.sources?.some(source =>
+        source.calendar_id === id && source.complete && !source.stale &&
+        (source.valid_until ? Date.parse(source.valid_until) > now : !source.revision)));
+  useEffect(() => { setMembers([]); }, [range?.start, view, query, selectedCalendarIds, wideWeek]);
+  useEffect(() => { if (surface.kind !== "none") setMembers([]); }, [surface.kind]);
+  useEffect(() => {
+    if (!members.length) return;
+    function close(event: KeyboardEvent) { if (event.key === "Escape") setMembers([]); }
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [members.length]);
+  useEffect(() => {
+    if (!wideWeek) return;
+    const frame = requestAnimationFrame(() => calendarRef.current?.getApi().updateSize());
+    return () => cancelAnimationFrame(frame);
+  }, [sidebar, wideWeek, group.length, surface.kind]);
+  function jump(date: Date) {
+    setMembers([]);
+    setSurface({kind:"none"});
+    setMiniCalendarDate(date);
+    calendarRef.current?.getApi().gotoDate(date);
+  }
   const showMobileMonth = phoneCalendarLayout && view === "dayGridMonth";
 
   const invalidateEvents = () => void queryClient.invalidateQueries({ queryKey: ["events"] });
@@ -350,6 +402,13 @@ export default function CalendarPage() {
     openCreate({ start, end, allDay: selection.allDay });
   }
   function handleEventClick(info: EventClickArg) {
+    const ids = info.event.extendedProps.members as string[] | undefined;
+    if (ids) {
+      setSurface({kind:"none"});
+      if (info.event.start) setMiniCalendarDate(info.event.start);
+      setMembers(ids);
+      return;
+    }
     const event = eventsById.get(info.event.id) ?? info.event.extendedProps.event as EventRecord | undefined;
     if (event) selectEvent(event);
   }
@@ -435,15 +494,44 @@ export default function CalendarPage() {
   }
 
   const sheetOpen = compactLayout && (surface.kind === "filters" || surface.kind === "event");
-  const persistentSidebar = !compactLayout;
-  return <div className={`calendar-screen ${persistentSidebar || surface.kind === "filters" ? "with-sidebar" : "wide"} ${surface.kind === "event" ? "with-drawer" : ""}`}>
-    {persistentSidebar && <aside className="calendar-sidebar is-open" aria-label="Calendar filters"><CalendarSidebar showClose={false} visibleDate={miniCalendarDate} calendars={calendars} selected={selectedCalendarIds} onToggle={toggleCalendar} onCreate={() => openCreate()} onRefresh={refreshSelectedCalendars} refreshDisabled={refreshMutation.isPending || !sortedSelectedCalendarIds.length} refreshing={refreshMutation.isPending} onClose={() => undefined} onJumpToDate={(date) => { calendarRef.current?.getApi().gotoDate(date); }} /></aside>}
+  const drawer = surface.kind === "event" || group.length > 0;
+  const persistentSidebar = wideWeek ? sidebar && (!drawer || !compactViewport) : !compactLayout;
+  const weekAgenda = <WeekPlan date={miniCalendarDate} now={now} events={matches} schedule={trusted ? events : undefined}
+    calendars={calendarById} jump={jump} select={selectEvent}/>;
+  return <div className={`calendar-screen ${wideWeek ? "dayline-week" : ""} ${persistentSidebar || surface.kind === "filters" ? "with-sidebar" : "wide"} ${drawer ? "with-drawer" : ""}`}>
+    {wideWeek && <div className="week-toolbar">
+      <button className="icon-button" aria-label="Toggle sidebar" aria-pressed={persistentSidebar}
+        onClick={() => { if (drawer && compactViewport) { setMembers([]); setSurface({kind:"none"}); setSidebar(true); } else setSidebar(!sidebar); }}><PanelLeft size={19}/></button>
+      <strong>{miniCalendarDate.toLocaleDateString(undefined,{month:"long",year:"numeric"})}</strong>
+      <button className="icon-button" aria-label="Previous period" onClick={() => navigate("prev")}><ChevronLeft size={18}/></button>
+      <button className="button button-outline" onClick={() => navigate("today")}>Today</button>
+      <button className="icon-button" aria-label="Next period" onClick={() => navigate("next")}><ChevronRight size={18}/></button>
+      <div className="view-switcher" role="group" aria-label="Calendar view">{VIEW_OPTIONS.map(opt =>
+        <button key={opt.value} aria-pressed={view===opt.value} className={view===opt.value?"is-selected":""} onClick={() => changeView(opt.value)}>{opt.label}</button>)}</div>
+      {usingCalendarMocks && <small>Mock data</small>}
+      <button className="icon-button" aria-label="Search week" aria-pressed={searchOpen}
+        onClick={() => { setSearchOpen(!searchOpen); setQuery(""); }}><Search size={18}/></button>
+      <button className="icon-button" aria-label="Choose calendars" onClick={() => {
+        setMembers([]);setSurface({kind:"none"});setFilters(!persistentSidebar || !filters);setSidebar(true);
+      }}><ListFilter size={19}/></button>
+      {expanded && <button className="icon-button" title="Group overlapping events" onClick={() => setExpanded(false)}>⇶</button>}
+      <ManageMenu/>
+      <button className="button button-primary" onClick={() => openCreate()}><Plus size={17}/> New event</button>
+    </div>}
+    {persistentSidebar && <aside className="calendar-sidebar is-open" aria-label="Calendar filters">
+      {wideWeek && !filters ? weekAgenda : <CalendarSidebar showClose={false} week={wideWeek} visibleDate={miniCalendarDate} calendars={calendars} selected={selectedCalendarIds} onToggle={toggleCalendar} onCreate={() => openCreate()} onRefresh={refreshSelectedCalendars} refreshDisabled={refreshMutation.isPending || !sortedSelectedCalendarIds.length} refreshing={refreshMutation.isPending} onClose={() => undefined} onJumpToDate={(date) => { calendarRef.current?.getApi().gotoDate(date); }} />}
+      {wideWeek && <div className="week-footer">
+        <button className="button" onClick={() => setFilters(!filters)}><ListFilter size={16}/>{filters ? "Agenda" : "Calendars · " + selectedCalendarIds.length}</button>
+        <button className="icon-button" disabled={refreshMutation.isPending || !sortedSelectedCalendarIds.length} aria-label="Refresh selected calendars" onClick={refreshSelectedCalendars}><RefreshCw size={16}/></button>
+      </div>}
+    </aside>}
     {surface.kind === "filters" && compactLayout && <SurfaceSheet className="calendar-sidebar" labelledBy="calendar-filters-title" onClose={() => setSurface({ kind: "none" })}><CalendarSidebar visibleDate={miniCalendarDate} calendars={calendars} selected={selectedCalendarIds} onToggle={toggleCalendar} onCreate={() => openCreate()} onRefresh={refreshSelectedCalendars} refreshDisabled={refreshMutation.isPending || !sortedSelectedCalendarIds.length} refreshing={refreshMutation.isPending} onClose={() => setSurface({ kind: "none" })} onJumpToDate={(date) => { calendarRef.current?.getApi().gotoDate(date); setSurface({ kind: "none" }); }} /></SurfaceSheet>}
     <main className="calendar-main" inert={sheetOpen} aria-hidden={sheetOpen || undefined}>
-      <div className={`calendar-toolbar ${showMobileMonth ? "is-mobile-month-toolbar" : ""}`}>
+      {wideWeek && searchOpen && <div className="week-search"><input type="search" autoFocus aria-label="Search title, location or calendar" placeholder="Search title, location or calendar" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => {if(e.key === "Escape"){setSearchOpen(false);setQuery("");}}}/><span>{matches.length} {matches.length === 1 ? "event" : "events"}</span></div>}
+      {!wideWeek && <div className={`calendar-toolbar ${showMobileMonth ? "is-mobile-month-toolbar" : ""}`}>
         {!showMobileMonth && <div className="toolbar-primary"><button className="button button-outline today-button" onClick={() => navigate("today")}>Today</button><div className="nav-arrows"><button className="icon-button bordered" onClick={() => navigate("prev")} aria-label="Previous period"><ChevronLeft size={19} /></button><button className="icon-button bordered" onClick={() => navigate("next")} aria-label="Next period"><ChevronRight size={19} /></button></div><span className="date-title" aria-live="polite">{calendarRef.current?.getApi().view.title ?? "Calendar"}</span></div>}
         <div className="toolbar-actions">{!showMobileMonth && <div className="toolbar-scroll-controls">{!persistentSidebar && <><button className="button button-primary calendar-create-button" onClick={() => openCreate()} aria-label="New event" title="New event"><Plus size={16} /><span>New event</span></button><button className="button button-outline calendar-filter-button" onClick={() => setSurface({ kind: "filters" })} aria-label="Choose calendars" title="Choose calendars"><CalendarDays size={17} /><span className="calendar-filter-label">Calendars</span></button></>}</div>}{usingCalendarMocks && !showMobileMonth && <span className="mock-data-indicator" role="status">Mock data</span>}{phoneCalendarLayout || !narrowCalendarLayout ? <div className="view-switcher" role="group" aria-label="Calendar view">{VIEW_OPTIONS.map((option) => <button key={option.value} className={view === option.value ? "is-selected" : ""} aria-pressed={view === option.value} onClick={() => changeView(option.value)}>{option.label}</button>)}</div> : <label className="compact-view-picker"><span className="visually-hidden">Calendar view</span><select value={view} onChange={(event) => changeView(event.target.value as ViewName)}>{VIEW_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>}</div>
-      </div>
+      </div>}
       <div className="calendar-mobile-filter"><button className="button button-outline" onClick={() => setSurface({ kind: "filters" })}><ListFilter size={16} /> Calendars</button><button className="button button-primary" onClick={() => openCreate()}><Plus size={16} /> New event</button></div>
       {visibleEventStatus && <EventSyncStatus summary={visibleEventStatus} onResume={resumeParkedCalendars} onRepair={refreshDegradedCalendars} refreshing={refreshMutation.isPending} />}
       {notice && <div className={`notice notice--${notice.intent}`} role={notice.intent === "error" ? "alert" : "status"}><span>{notice.message}</span><button className="icon-button" onClick={() => setNotice(null)} aria-label="Dismiss notice"><X size={16} /></button></div>}
@@ -451,9 +539,42 @@ export default function CalendarPage() {
         {eventsQuery.isPending && !eventsQuery.data && <div className="calendar-overlay"><LoadingState label="Loading events" /></div>}
         {eventsQuery.isError && !events.length && <div className="calendar-overlay"><ErrorState message={safeError(eventsQuery.error)} retry={() => void eventsQuery.refetch()} /></div>}
         {showMobileMonth && <MobileMonth visibleDate={miniCalendarDate} events={events} calendars={calendarById} onNavigate={navigate} onSelectDay={(date) => { calendarRef.current?.getApi().gotoDate(date); changeView("timeGridDay"); }} onSelectEvent={selectEvent} onCreate={() => openCreate()} onFilters={() => setSurface({ kind: "filters" })} />}
-        <FullCalendar ref={calendarRef} plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]} initialView={phoneCalendarLayout && view === "timeGridWeek" ? "mobileThreeDay" : view} initialDate={usingCalendarMocks ? "2026-08-25" : undefined} firstDay={1} scrollTime={initialScrollTime} headerToolbar={false} height="100%" expandRows selectable selectMirror editable eventStartEditable eventDurationEditable nowIndicator slotEventOverlap={false} dayMaxEventRows={3} moreLinkClick="popover" views={{ mobileThreeDay: { type: "timeGrid", duration: { days: 3 } } }} events={calendarEvents} select={handleSelect} eventClick={handleEventClick} eventDrop={handleMove} eventResize={handleMove} datesSet={(arg: DatesSetArg) => { setRange({ start: arg.start.toISOString(), end: arg.end.toISOString() }); setMiniCalendarDate(arg.view.calendar.getDate()); }} eventContent={(arg) => <CalendarEventContent arg={arg} />} />
+        <FullCalendar ref={calendarRef}
+          dayHeaderContent={wideWeek ? arg => <button className={sameDay(arg.date, miniCalendarDate) ? "chosen" : ""}
+            aria-pressed={sameDay(arg.date,miniCalendarDate)} onClick={() => jump(arg.date)}>{arg.date.toLocaleDateString("en",{weekday:"short"}).toUpperCase()}<b>{arg.date.getDate()}</b></button> : undefined}
+          dayCellClassNames={wideWeek ? arg => sameDay(arg.date, miniCalendarDate) ? ["week-chosen"] : [] : undefined}
+          slotLabelFormat={wideWeek ? { hour:"2-digit", minute:"2-digit", hour12:false } : undefined}
+          eventClassNames={wideWeek ? arg => arg.event.extendedProps.members ? ["week-cluster"] : [] : undefined}
+          eventDidMount={arg => {
+            if (arg.event.extendedProps.members) {
+              arg.el.setAttribute("aria-label", "Show " + arg.event.extendedProps.members.length + " overlapping events");
+              arg.el.setAttribute("role","button");
+              arg.el.tabIndex = 0;
+              arg.el.onkeydown = key => {
+                if (key.key === "Enter" || key.key === " ") { key.preventDefault(); arg.el.click(); }
+              };
+            }
+          }}
+           plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]} initialView={phoneCalendarLayout && view === "timeGridWeek" ? "mobileThreeDay" : view} initialDate={usingCalendarMocks ? "2026-08-25" : undefined} firstDay={1} scrollTime={wideWeek ? String(Math.max(0, new Date(now).getHours()-6)).padStart(2,"0")+":00:00" : initialScrollTime} headerToolbar={false} height="100%" expandRows selectable selectMirror editable eventStartEditable eventDurationEditable nowIndicator slotEventOverlap={false} dayMaxEventRows={3} moreLinkClick="popover" views={{ mobileThreeDay: { type: "timeGrid", duration: { days: 3 } } }} events={calendarEvents} select={handleSelect} eventClick={handleEventClick} eventDrop={handleMove} eventResize={handleMove} datesSet={(arg: DatesSetArg) => { setRange({ start: arg.start.toISOString(), end: arg.end.toISOString() }); setMiniCalendarDate(arg.view.calendar.getDate()); }} eventContent={arg => {
+          if (!wideWeek || arg.event.allDay) return <CalendarEventContent arg={arg}/>;
+          const ids = arg.event.extendedProps.members as string[] | undefined;
+          const color = arg.event.backgroundColor;
+          const minutes = ((arg.event.end?.getTime() ?? 0)-(arg.event.start?.getTime() ?? 0))/60000;
+          return <div className="week-card" style={{backgroundColor: "color-mix(in srgb, "+color+" 16%, white)", color:"color-mix(in srgb, "+color+" 62%, #132335)"}}>
+            {(!ids || minutes >= 35) && <strong>{arg.event.title}</strong>}
+            {ids && minutes>=55 && <strong>{eventsById.get(ids[1])?.title}</strong>}
+            {ids ? <span>{ids.length} events ↗</span> : minutes >= 40 && arg.event.start && arg.event.end && <span>{time(+arg.event.start)}–{time(+arg.event.end)}</span>}
+          </div>;
+        }} />
       </div>}
     </main>
+    {group.length>0 && <aside className="event-drawer is-open week-group" aria-label="Overlapping events">
+      <div className="drawer-header">Overlapping events<button className="icon-button" aria-label="Close group" onClick={() => setMembers([])}><X size={18}/></button></div>
+      <h3>{miniCalendarDate.toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"})}</h3>
+      {group.map(e => <MeetingRow key={calendarEventKey(e)} event={e} calendars={calendarById} select={selectEvent}/>)}
+      <button className="button button-outline" onClick={() => {jump(miniCalendarDate);changeView("timeGridDay");}}>Open day</button>
+      <button className="button" onClick={() => {setMembers([]);setExpanded(true);}}>Show separately for dragging</button>
+    </aside>}
     {surface.kind === "event" && isCurrentAction(surface.event, surface.epoch) && (compactLayout ? <SurfaceSheet className="event-drawer" labelledBy="event-details-title" onClose={() => setSurface({ kind: "none" })}><EventDrawer event={surface.event} calendar={calendarById.get(surface.event.calendarId)} onClose={() => setSurface({ kind: "none" })} onEdit={() => openEdit(surface)} onDelete={() => askDelete(surface)} /></SurfaceSheet> : <aside className="event-drawer is-open" aria-label="Event details"><EventDrawer event={surface.event} calendar={calendarById.get(surface.event.calendarId)} onClose={() => setSurface({ kind: "none" })} onEdit={() => openEdit(surface)} onDelete={() => askDelete(surface)} /></aside>)}
     {surface.kind === "create" && <EventModal mode="create" preset={surface.preset} calendars={calendars.filter((calendar) => !unavailableIds.has(calendar.id))} onClose={() => setSurface({ kind: "none" })} onSave={saveDraft} busy={createMutation.isPending || updateMutation.isPending} />}
     {editEvent && isCurrentAction(editEvent.event, editEvent.epoch) && <EventModal mode="edit" event={editEvent.event} calendars={calendars} onClose={() => setEditEvent(null)} onSave={saveDraft} busy={createMutation.isPending || updateMutation.isPending} />}
@@ -533,7 +654,7 @@ export function EventSyncStatus({ summary, onResume, onRepair, refreshing }: { s
   </div>;
 }
 
-export function CalendarSidebar({ calendars, selected, onToggle, onCreate, onRefresh, refreshDisabled, refreshing, onClose, onJumpToDate, showClose = true, visibleDate = new Date() }: { calendars: CalendarRecord[]; selected: string[]; onToggle: (calendar: CalendarRecord) => void; onCreate: () => void; onRefresh: () => void; refreshDisabled: boolean; refreshing: boolean; onClose: () => void; onJumpToDate: (date: Date) => void; showClose?: boolean; visibleDate?: Date }) {
+export function CalendarSidebar({ week=false, calendars, selected, onToggle, onCreate, onRefresh, refreshDisabled, refreshing, onClose, onJumpToDate, showClose = true, visibleDate = new Date() }: { week?: boolean; calendars: CalendarRecord[]; selected: string[]; onToggle: (calendar: CalendarRecord) => void; onCreate: () => void; onRefresh: () => void; refreshDisabled: boolean; refreshing: boolean; onClose: () => void; onJumpToDate: (date: Date) => void; showClose?: boolean; visibleDate?: Date }) {
   const sourceLabel = (calendar: CalendarRecord) => calendar.accountLabel ?? providerLabel(calendar.provider);
   const groups = useMemo(() => Array.from(new Set(calendars.map(sourceLabel))), [calendars]);
   const today = new Date();
@@ -545,7 +666,7 @@ export function CalendarSidebar({ calendars, selected, onToggle, onCreate, onRef
     const day = index - firstWeekday + 1;
     return day > 0 && day <= daysInMonth ? day : null;
   });
-  return <><div className="sidebar-heading"><h1 id="calendar-filters-title"><CalendarDays size={22} /> Calendar</h1>{showClose && <button className="icon-button" onClick={onClose} aria-label="Hide calendar filters"><X size={18} /></button>}</div><button className="button button-primary new-event-button" onClick={onCreate}><Plus size={17} /> New event</button><div className="mini-calendar"><div className="mini-calendar-title"><strong>{new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(visibleDate)}</strong></div><div className="mini-weekdays">{["M", "T", "W", "T", "F", "S", "S"].map((day, index) => <span key={`${day}-${index}`}>{day}</span>)}</div><div className="mini-days">{miniDays.map((day, index) => day ? <button type="button" key={index} className={day === today.getDate() && month === today.getMonth() && year === today.getFullYear() ? "is-today" : ""} aria-current={day === today.getDate() && month === today.getMonth() && year === today.getFullYear() ? "date" : undefined} onClick={() => onJumpToDate(new Date(year, month, day))} aria-label={`Go to ${new Intl.DateTimeFormat(undefined, { dateStyle: "long" }).format(new Date(year, month, day))}`}>{day}</button> : <span key={index} />)}</div></div><div className="calendar-list"><div className="section-label">Calendars <span>{selected.length}/{calendars.length}</span></div>{groups.map((group) => <div className="calendar-group" key={group}><div className="group-title">{group}</div>{calendars.filter((calendar) => sourceLabel(calendar) === group).map((calendar) => { const identity = `${calendar.name} (${sourceLabel(calendar)})`; return <label className={`calendar-filter ${calendar.capability.read ? "" : "is-disabled"}`} key={`${calendar.id}:${calendar.accountLabel ?? calendar.provider}`} title={identity}><input type="checkbox" checked={selected.includes(calendar.id)} onChange={() => onToggle(calendar)} disabled={!calendar.capability.read} aria-label={`${identity} calendar`} /><span className="checkmark" style={{ backgroundColor: calendar.color }} /><span className="calendar-name" title={identity}>{calendar.name}</span></label>; })}</div>)}</div><div className="sidebar-footer"><button className="button button-outline" onClick={onRefresh} disabled={refreshDisabled} aria-label="Refresh selected calendars"><RefreshCw size={16} className={refreshing ? "spin" : undefined} /> Refresh</button><div className="sidebar-manage"><ManageMenu /></div></div></>;
+  return <>{!week && <><div className="sidebar-heading"><h1 id="calendar-filters-title"><CalendarDays size={22} /> Calendar</h1>{showClose && <button className="icon-button" onClick={onClose} aria-label="Hide calendar filters"><X size={18} /></button>}</div><button className="button button-primary new-event-button" onClick={onCreate}><Plus size={17} /> New event</button></>}<div className="mini-calendar"><div className="mini-calendar-title"><strong>{new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(visibleDate)}</strong></div><div className="mini-weekdays">{["M", "T", "W", "T", "F", "S", "S"].map((day, index) => <span key={`${day}-${index}`}>{day}</span>)}</div><div className="mini-days">{miniDays.map((day, index) => day ? <button type="button" key={index} className={day === today.getDate() && month === today.getMonth() && year === today.getFullYear() ? "is-today" : ""} aria-current={day === today.getDate() && month === today.getMonth() && year === today.getFullYear() ? "date" : undefined} onClick={() => onJumpToDate(new Date(year, month, day))} aria-label={`Go to ${new Intl.DateTimeFormat(undefined, { dateStyle: "long" }).format(new Date(year, month, day))}`}>{day}</button> : <span key={index} />)}</div></div><div className="calendar-list"><div className="section-label">Calendars <span>{selected.length}/{calendars.length}</span></div>{groups.map((group) => <div className="calendar-group" key={group}><div className="group-title">{group}</div>{calendars.filter((calendar) => sourceLabel(calendar) === group).map((calendar) => { const identity = `${calendar.name} (${sourceLabel(calendar)})`; return <label className={`calendar-filter ${calendar.capability.read ? "" : "is-disabled"}`} key={`${calendar.id}:${calendar.accountLabel ?? calendar.provider}`} title={identity}><input type="checkbox" checked={selected.includes(calendar.id)} onChange={() => onToggle(calendar)} disabled={!calendar.capability.read} aria-label={`${identity} calendar`} /><span className="checkmark" style={{ backgroundColor: calendar.color }} /><span className="calendar-name" title={identity}>{calendar.name}</span></label>; })}</div>)}</div>{!week && <div className="sidebar-footer"><button className="button button-outline" onClick={onRefresh} disabled={refreshDisabled} aria-label="Refresh selected calendars"><RefreshCw size={16} className={refreshing ? "spin" : undefined} /> Refresh</button><div className="sidebar-manage"><ManageMenu /></div></div>}</>;
 }
 
 export function ManageMenu() {
