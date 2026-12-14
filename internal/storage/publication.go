@@ -20,6 +20,7 @@ func (s *Store) ConfigurePublications(mode string, enabled bool) error {
 	s.publicationMode = mode
 	return nil
 }
+func (s *Store) ShadowReads() bool { return s != nil && s.publicationMode == "shadow" }
 func (s *Store) SharedReads() bool { return s != nil && s.publicationMode == "shared" }
 func (s *Store) Publishes() bool   { return s.SharedReads() || s.publicationMode == "shadow" }
 
@@ -205,6 +206,7 @@ func publicationRow(id, provider string, e calendar.EventV2) (gatewayEventRow, e
 
 func (s *Store) PublishCalendar(ctx context.Context, in PublicationInput, now time.Time) error {
 	id := in.ID
+	aliases := map[string]string{}
 	items := make(map[string]gatewayEventRow, len(in.Events))
 	for _, e := range in.Events {
 		row, err := publicationRow(id, in.Provider, e)
@@ -213,6 +215,13 @@ func (s *Store) PublishCalendar(ctx context.Context, in PublicationInput, now ti
 		}
 		if prior, ok := items[row.ID]; ok && prior != row {
 			return errors.New("conflicting publication identity")
+		}
+		if in.Provider == "apple" {
+			key := appleGatewayID(row.ID)
+			if old := aliases[key]; old != "" && old != row.ID {
+				return errors.New("conflicting CalDAV identities")
+			}
+			aliases[key] = row.ID
 		}
 		items[row.ID] = row
 	}
@@ -245,6 +254,16 @@ func (s *Store) PublishCalendar(ctx context.Context, in PublicationInput, now ti
 	}
 	if _, err = s.gatewayReadySync(ctx, tx, id); err != nil {
 		return err
+	}
+	// A slower ordinary shadow task cannot overwrite an enriched generation.
+	if s.ShadowReads() && in.Provider == "google" && !in.SeriesComplete {
+		var enriched bool
+		if err = tx.QueryRowContext(ctx, s.query("SELECT EXISTS(SELECT 1 FROM calendar_publications WHERE calendar_id=? AND binding=? AND generation=? AND mutation_epoch=? AND grant_revision=? AND series_complete)"), id, b.key, in.Generation, b.epoch, b.grant).Scan(&enriched); err != nil {
+			return err
+		}
+		if enriched {
+			return nil
+		}
 	}
 	var previous string
 	err = tx.QueryRowContext(ctx, s.query("SELECT revision FROM calendar_publications WHERE calendar_id=?"), id).Scan(&previous)
@@ -314,7 +333,7 @@ func (s *Store) PublishCalendar(ctx context.Context, in PublicationInput, now ti
 			return err
 		}
 		row, ok := items[key]
-		if deleted && (!ok || row.Cancelled) || !deleted && ok && (row.Cancelled || confirmsPublicationChange(payload, row.Payload)) {
+		if !deleted && !ok && outsidePublicationWindow(payload, in.Window, b.provider, b.zone) || deleted && (!ok || row.Cancelled) || !deleted && ok && (row.Cancelled || confirmsPublicationChange(payload, row.Payload)) {
 			settled = append(settled, key)
 		}
 	}
@@ -338,7 +357,7 @@ func (s *Store) PublishCalendar(ctx context.Context, in PublicationInput, now ti
 		if len(grants) == 1 && grants[0].Revision == b.grant {
 			var filtered []gatewayEventRow
 			for _, e := range in.Events {
-				row, ok, err := gatewayEventForPublication(grants[0], e)
+				row, ok, err := gatewayEventForPublication(grants[0], gatewayPresentation(e))
 				if err != nil {
 					return err
 				}
@@ -360,7 +379,13 @@ func confirmsPublicationChange(previous, current string) bool {
 		return true
 	}
 	var a, b calendar.EventV2
-	return json.Unmarshal([]byte(previous), &a) == nil && json.Unmarshal([]byte(current), &b) == nil && a.Updated != nil && b.Updated != nil && b.Updated.After(*a.Updated)
+	if json.Unmarshal([]byte(previous), &a) != nil || json.Unmarshal([]byte(current), &b) != nil {
+		return false
+	}
+	if a.Provider == "apple" && b.Provider == "apple" && a.ETag != "" && gatewayPresentation(a).ETag == gatewayPresentation(b).ETag {
+		return true
+	}
+	return a.Updated != nil && b.Updated != nil && b.Updated.After(*a.Updated)
 }
 
 // ClaimPublication fences duplicate provider work across worker processes.
@@ -386,4 +411,23 @@ func (s *Store) ClaimPublication(ctx context.Context, in PublicationInput, now t
 		return ErrAuthorityChanged
 	}
 	return nil
+}
+
+// Join the legacy worker's bounded evidence with the independent local rows.
+// The ordinary publisher repeats the generation and authority checks on commit.
+func (s *Store) ClassifyShadowSeries(ctx context.Context, t GatewayPublicationTicket, classify func([]calendar.EventV2) bool, now time.Time) error {
+	if !s.ShadowReads() || t.Grant.Metadata.Provider != "google" || !now.Before(t.Grant.HardVerifiedUntil) {
+		return ErrAuthorityChanged
+	}
+	in, err := s.PreparePublication(ctx, t.State.CalendarID)
+	if err != nil {
+		return err
+	}
+	if in.Generation != t.State.Generation || in.binding.grant != t.Grant.Revision || in.ConnectionRevision != t.Grant.ConnectionRevision || in.binding.epoch != t.MutationEpoch || !in.Window.Start.Equal(t.State.WindowStart) || !in.Window.End.Equal(t.State.WindowEnd) {
+		return ErrAuthorityChanged
+	}
+	in.SeriesComplete = classify(in.Events)
+	in.SeriesCursor = ""
+	in.VerifiedSeries = nil
+	return s.PublishCalendar(ctx, in, now)
 }

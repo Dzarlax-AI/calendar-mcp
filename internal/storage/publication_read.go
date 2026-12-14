@@ -104,9 +104,10 @@ func (s *Store) publishedCalendar(ctx context.Context, tx *sql.Tx, id string, no
 		}
 		p.changes[key] = e
 	}
-	if epoch != b.epoch && len(p.changes) == 0 {
+	if epoch != b.epoch {
 		p.Revision = ""
 		p.Status = "pending"
+		return p, rows.Err()
 	}
 	if len(p.changes) > 0 {
 		p.Revision = digestPublication([]any{p.Revision, p.changes})
@@ -271,7 +272,21 @@ func (s *Store) recordPublicationChange(ctx context.Context, tx *sql.Tx, id, key
 	}
 	var generation int64
 	if err = tx.QueryRowContext(ctx, s.query("SELECT generation FROM calendar_sync_state WHERE calendar_id=?"), id).Scan(&generation); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
 		return err
+	}
+	if b.provider == "apple" {
+		key, err = s.applePublishedKey(ctx, tx, id, key)
+		if err != nil {
+			return err
+		}
+		if event != nil {
+			copy := *event
+			copy.ID = key
+			event = &copy
+		}
 	}
 	payload := ""
 	if event != nil {
@@ -342,6 +357,11 @@ func publicationComparisonIndex(events []calendar.EventV2, sources []CachedSourc
 		provider := e.Provider
 		if provider == "" {
 			provider = providers[e.CalendarID]
+		}
+		// Dayline does not expose the additional MCP recurrence classification.
+		// The independent gateway comparison below checks that field exactly.
+		if provider == "google" && e.RecurringEventID != "" && (e.InstanceKind == "exception" || e.InstanceKind == calendar.OrphanOccurrence) {
+			e.InstanceKind = "occurrence"
 		}
 		row, err := publicationRow(e.CalendarID, provider, e)
 		if err != nil || row.Master || row.Cancelled {

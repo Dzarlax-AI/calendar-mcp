@@ -77,6 +77,15 @@ func exercisePublication(t *testing.T, db *Store) {
 		t.Fatal("duplicate claim", err)
 	}
 	must(db.PublishCalendar(ctx, input, now.Add(2*time.Second)))
+	bad := input
+	first := e
+	first.ID = "/a%40b"
+	second := first
+	second.ID = "/a@b"
+	bad.Events = []calendar.EventV2{first, second}
+	if db.PublishCalendar(ctx, bad, now) == nil {
+		t.Fatal("ambiguous CalDAV paths")
+	}
 	initial, err := db.publishedRevisionForTest(t, id)
 	must(err)
 	must(db.PublishCalendar(ctx, input, now.Add(3*time.Second)))
@@ -156,6 +165,12 @@ func exercisePublication(t *testing.T, db *Store) {
 	must(err)
 	if len(gw.Items) != 0 {
 		t.Fatal("deleted event visible")
+	}
+	point.EventID = "a"
+	single, err = db.ReadGatewayEvents(ctx, point, due.Add(40*time.Second), false)
+	must(err)
+	if len(single.Items) != 1 || !single.Items[0].Cancelled {
+		t.Fatal("missing native deletion")
 	}
 	must(db.SetCalendarEnabled(ctx, id, false, due.Add(41*time.Second)))
 	events, statuses, err := db.ListVisibleCachedEvents(ctx, []string{id}, bounds.Start, bounds.End)

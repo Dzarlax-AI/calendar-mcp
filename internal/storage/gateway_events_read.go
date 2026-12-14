@@ -82,18 +82,12 @@ func (s *Store) ReadGatewayEvents(ctx context.Context, req GatewayEventQuery, no
 			out.Incomplete = true
 			continue
 		}
-		if s.SharedReads() {
-			if err := s.readPublishedGateway(ctx, tx, req, grant, now, metadataOnly, &out, &bytes); err != nil {
-				return out, err
-			}
-			continue
-		}
 		if req.EventID != "" {
 			item, receipt, err := s.gatewayReadWritePoint(ctx, tx, grant, req.EventID, now)
 			if err != nil {
 				return out, err
 			}
-			if receipt != "" {
+			if receipt != "" && (!s.SharedReads() || item.Cancelled) {
 				out.Sources = append(out.Sources, GatewayReadSource{Grant: grant, Version: "write:" + receipt,
 					Source: CachedPageSource{CalendarID: grant.Metadata.ID, Provider: grant.Metadata.Provider, Status: "ready", Coverage: "covered"}})
 				if !metadataOnly {
@@ -103,6 +97,12 @@ func (s *Store) ReadGatewayEvents(ctx context.Context, req GatewayEventQuery, no
 			}
 		}
 
+		if s.SharedReads() {
+			if err := s.readPublishedGateway(ctx, tx, req, grant, now, metadataOnly, &out, &bytes); err != nil {
+				return out, err
+			}
+			continue
+		}
 		readSource, err := s.gatewayReadSource(ctx, tx, req, grant, now)
 		if err != nil {
 			return out, err
