@@ -193,6 +193,17 @@ func newGoogleSeriesCache() *googleSeriesCache {
 	return &googleSeriesCache{masters: make(map[string]calendar.EventV2), unavailable: make(map[string]bool)}
 }
 
+// A cancelled parent can still have live exceptions. Keep the exact GET
+// response as comparison evidence for this pass only. Never publish it as
+// an active series or copy its fields into a child.
+func (c *googleSeriesCache) rememberParent(id string, parent *calendar.EventV2) error {
+	if parent == nil || id == "" || parent.ID != id {
+		return syncProtocolError(nil)
+	}
+	c.masters[id] = *parent
+	return nil
+}
+
 // NewGatewayEventListing scopes recurring master evidence to one snapshot.
 // The worker calls it once and walks the continuation sequentially.
 func (p *Provider) NewGatewayEventListing() func(context.Context, calendar.ListEventsRequestV2) (calendar.Page[calendar.EventV2], error) {
@@ -282,8 +293,10 @@ func (p *Provider) listBothViews(ctx context.Context, request calendar.ListEvent
 				}
 				return calendar.Page[calendar.EventV2]{}, fmt.Errorf("load Google series master %q: %w", id, loadErr)
 			}
-			master = *loaded
-			cache.masters[id] = master
+			if err := cache.rememberParent(id, loaded); err != nil {
+				return calendar.Page[calendar.EventV2]{}, err
+			}
+			master = cache.masters[id]
 		}
 		if googleInstanceDiffers(master, *item) {
 			item.InstanceKind = "exception"
