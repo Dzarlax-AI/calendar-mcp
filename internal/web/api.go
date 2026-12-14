@@ -71,6 +71,8 @@ type uiEvent struct {
 }
 
 type uiSourceStatus struct {
+	Revision      string     `json:"revision,omitempty"`
+	ValidUntil    *time.Time `json:"valid_until,omitempty"`
 	Provider      string     `json:"provider"`
 	CalendarID    string     `json:"calendar_id,omitempty"`
 	Complete      bool       `json:"complete"`
@@ -287,6 +289,15 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 	sources := make([]uiSourceStatus, 0)
 	for _, item := range control.Calendars {
 		if !item.Enabled {
+			continue
+		}
+		if s.store.SharedReads() {
+			proof, err := s.store.GatewayCalendarGrant(r.Context(), item.ID, time.Now().UTC())
+			if err != nil {
+				capabilities[item.ID] = calendar.CalendarCapabilities{CalendarID: item.ID, Provider: uiCalendarProvider(item.ID), ReadOnly: true, Operations: calendar.OperationCapabilities{List: item.CanRead, Get: item.CanRead}}
+			} else {
+				capabilities[item.ID] = proof.Capabilities
+			}
 			continue
 		}
 		capability, err := s.app.Capabilities(r.Context(), item.ID)
@@ -817,6 +828,19 @@ func (s *Server) getUIEvent(w http.ResponseWriter, r *http.Request) {
 		writeUIAPIError(w, err)
 		return
 	}
+	if s.store.SharedReads() {
+		event, err := s.store.PublishedEvent(r.Context(), ref)
+		if errors.Is(err, storage.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			writeUIAPIError(w, err)
+			return
+		}
+		writeUIJSON(w, http.StatusOK, toUIEvent(*event))
+		return
+	}
 	event, err := s.app.GetEvent(r.Context(), ref)
 	if err != nil {
 		writeUIAPIError(w, err)
@@ -1248,7 +1272,7 @@ func toCachedUISource(source storage.CachedSourceStatus) uiSourceStatus {
 	if !isUISyncStatus(status) {
 		status = "failed"
 	}
-	result := uiSourceStatus{Provider: source.Provider, CalendarID: source.CalendarID, Status: status, LastSuccessAt: source.LastSuccessAt, NextSyncAt: source.NextSyncAt, Stale: source.Stale}
+	result := uiSourceStatus{Revision: source.Revision, ValidUntil: source.ValidUntil(), Provider: source.Provider, CalendarID: source.CalendarID, Status: status, LastSuccessAt: source.LastSuccessAt, NextSyncAt: source.NextSyncAt, Stale: source.Stale}
 	result.Complete = status == "ready" && !source.Stale
 	if code, ok := safeUISyncErrorCode(source.ErrorCode); ok {
 		result.ErrorCode = &code

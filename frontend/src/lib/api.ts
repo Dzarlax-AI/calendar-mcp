@@ -181,7 +181,7 @@ type RawRule = { id: string; source_calendar_id?: string; target_calendar_id?: s
 type RawRun = { id: string; rule_id?: string; job_id?: string; stop_requested?: boolean; trigger?: string; outcome?: string; started_at?: string; finished_at?: string; error_summary?: string; error_code?: string; created_count?: number; updated_count?: number; deleted_count?: number };
 type RawEvent = Omit<EventRecord, "start" | "end" | "recurrence" | "calendarId" | "timezone" | "source" | "descriptionFormat" | "htmlLink"> & { calendar_id: string; provider?: string; self_response_status?: unknown; description_format?: string; html_link?: string; start: EventTime; end: EventTime; original_start?: EventTime; recurring_event_id?: string; instance_kind?: string; recurrence?: string[]; read_only?: boolean; warnings?: unknown };
 type RawEventListResponse = { items: RawEvent[]; sources?: RawEventSourceStatus[]; complete: boolean };
-type RawEventSourceStatus = { provider?: string; calendar_id?: string; complete: boolean; error?: unknown; status?: string; last_success_at?: string | null; next_sync_at?: unknown; stale?: boolean; error_code?: unknown };
+type RawEventSourceStatus = { revision?: unknown; valid_until?: unknown; provider?: string; calendar_id?: string; complete: boolean; error?: unknown; status?: string; last_success_at?: string | null; next_sync_at?: unknown; stale?: boolean; error_code?: unknown };
 type RawOperationResult = RawEvent & { event?: RawEvent; related_events?: RawEvent[]; warnings?: unknown };
 
 const colors = ["#4762ee", "#2d9b5c", "#f39a2f", "#8959d9", "#d64367", "#2b9bb1"];
@@ -271,6 +271,8 @@ function normalizeSourceStatus(source: RawEventSourceStatus): EventSourceStatus 
     status,
     last_success_at: source.last_success_at ?? null,
     next_sync_at: safeTimestamp(source.next_sync_at),
+    ...(typeof source.revision === "string" && /^[0-9a-f]{64}$/.test(source.revision)
+      ? { revision: source.revision, valid_until: safeTimestamp(source.valid_until) } : {}),
     stale: source.stale === true,
     error_code: errorCode,
     ...(source.error || errorCode ? { error: sourceErrorMessage(errorCode) ?? "Calendar provider is temporarily unavailable" } : {}),

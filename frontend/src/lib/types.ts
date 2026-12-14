@@ -180,6 +180,8 @@ export type EventRecord = {
 };
 
 export type EventSourceStatus = {
+  revision?: string;
+  valid_until?: string | null;
   provider: string;
   calendar_id: string;
   complete: boolean;

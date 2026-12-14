@@ -6,7 +6,7 @@ import (
 	"calendar-mcp/internal/calendar"
 )
 
-const SchemaVersion = 30
+const SchemaVersion = 31
 
 type Connection struct {
 	ID, Provider, AccountFingerprint, DisplayName, Status string
@@ -226,6 +226,7 @@ type EventSyncRepairBatch struct {
 // CachedSourceStatus keeps the read model's freshness outcome separate from
 // the provider-facing calendar.SourceStatus contract.
 type CachedSourceStatus struct {
+	Revision                                string `json:"-"`
 	Provider, CalendarID, Status, ErrorCode string
 	LastSuccessAt                           *time.Time
 	NextSyncAt                              *time.Time

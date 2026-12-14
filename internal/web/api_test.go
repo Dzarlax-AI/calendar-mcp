@@ -1094,3 +1094,36 @@ func TestUIEventsExposeOnlyVerifiedSelfResponse(t *testing.T) {
 		})
 	}
 }
+
+func TestSharedWebCalendar(t *testing.T) {
+	provider := uiProvider()
+	enabled := true
+	h, db := newUIAPIHandlerWithStore(t, Config{TrustForwardAuth: true, EventReadModelEnabled: &enabled, EventReadModelWindow: testEventReadModelWindow()}, provider)
+	ctx := t.Context()
+	const id = "google:primary"
+	if err := db.ConfigurePublications("shared", true); err != nil {
+		t.Fatal(err)
+	}
+	prepareCachedCalendar(t, db, id)
+	in, err := db.PreparePublication(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	in.Events = []calendar.EventV2{{ID: "e", Title: "Snapshot", Start: calendar.EventTime{TimeZone: "UTC", DateTime: now.Format(time.RFC3339)}, End: calendar.EventTime{TimeZone: "UTC", DateTime: now.Add(time.Hour).Format(time.RFC3339)}}}
+	if err = db.PublishCalendar(ctx, in, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"events?calendar_id=google:primary&start=" + now.Format(time.RFC3339) + "&end=" + now.Add(2*time.Hour).Format(time.RFC3339), "event?calendar_id=google:primary&event_id=google:e"} {
+		req := httptest.NewRequestWithContext(ctx, "GET", "/api/ui/"+path, nil)
+		req.Header.Set("X-authentik-username", "test")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Snapshot") {
+			t.Fatalf("%s %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	if len(provider.listCalls) != 0 {
+		t.Fatal("provider called")
+	}
+}

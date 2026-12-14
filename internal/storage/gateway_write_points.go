@@ -83,6 +83,9 @@ func (s *Store) publishGatewayWriteReceipt(ctx context.Context, tx *sql.Tx, oper
 			}
 			eventID = row.ID
 		}
+		if err = s.recordPublicationChange(ctx, tx, point.calendarID, eventID, point.event); err != nil {
+			return err
+		}
 		epoch, err := s.gatewayMutationEpoch(ctx, tx, point.calendarID)
 		if err != nil {
 			return err

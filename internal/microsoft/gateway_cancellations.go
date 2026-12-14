@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"sort"
+	"strings"
 	"time"
 
 	"calendar-mcp/internal/calendar"
@@ -170,4 +171,17 @@ func (p *Provider) gatewayCancellationEvidence(ctx context.Context, request cale
 		}
 	}
 	return items, verified, ctx.Err()
+}
+
+// PublicationMasters reuses the existing delta window. Delta does not
+// preserve the occurrence inventory required to attest all cancellations.
+func (p *Provider) PublicationMasters(ctx context.Context, id string, start, end time.Time, events []calendar.EventV2) ([]calendar.EventV2, error) {
+	active := map[string]struct{}{}
+	for _, e := range events {
+		if e.RecurringEventID != "" {
+			active[strings.TrimPrefix(e.RecurringEventID, "microsoft:")] = struct{}{}
+		}
+	}
+	rows, _, err := p.gatewayCancellationEvidence(ctx, calendar.ListEventsRequestV2{CalendarID: id, Start: start, End: end}, active, nil, nil)
+	return rows, err
 }

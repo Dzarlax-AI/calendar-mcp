@@ -21,6 +21,9 @@ const (
 // The worker owns one queue of eligible sync generations. A slow provider
 // occupies one slot while the others continue from the same round-robin cursor.
 func runGatewayPublication(ctx context.Context, store *storage.Store, factory providerBuilder, interval time.Duration) {
+	runPublicationQueue(ctx, store, factory, interval, false)
+}
+func runPublicationQueue(ctx context.Context, store *storage.Store, factory providerBuilder, interval time.Duration, shared bool) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	var running sync.WaitGroup
@@ -43,7 +46,13 @@ func runGatewayPublication(ctx context.Context, store *storage.Store, factory pr
 		}
 		if len(active) < gatewayPublicationSlots && ctx.Err() == nil {
 			read, cancel := context.WithTimeout(ctx, interval)
-			ids, err := store.GatewayPublicationCandidates(read, after, now)
+			var ids []string
+			var err error
+			if shared {
+				ids, err = store.PublicationCandidates(read)
+			} else {
+				ids, err = store.GatewayPublicationCandidates(read, after, now)
+			}
 			cancel()
 			if err != nil {
 				ids = nil
@@ -60,7 +69,11 @@ func runGatewayPublication(ctx context.Context, store *storage.Store, factory pr
 				running.Go(func() {
 					call, cancel := context.WithTimeout(ctx, gatewayAuthorityTimeout)
 					defer cancel()
-					finished <- attempt{id, refreshGatewayPublication(call, store, factory, id)}
+					refresh := refreshGatewayPublication
+					if shared {
+						refresh = refreshSharedPublication
+					}
+					finished <- attempt{id, refresh(call, store, factory, id)}
 				})
 				if len(active) == gatewayPublicationSlots {
 					break

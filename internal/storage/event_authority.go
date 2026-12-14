@@ -362,6 +362,9 @@ func (s *Store) UpsertCachedEventWithTicket(ctx context.Context, t AuthorityTick
 	if err = upsertCachedEvent(ctx, s, tx, event, event.ID, state.Generation, now); err != nil {
 		return err
 	}
+	if err = s.recordPublicationChange(ctx, tx, event.CalendarID, event.ID, &event); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -385,6 +388,9 @@ func (s *Store) DeleteCachedEventWithTicket(ctx context.Context, t AuthorityTick
 		return ErrAuthorityChanged
 	}
 	if err = tombstoneCachedEvent(ctx, s, tx, ref, state.Generation, now); err != nil {
+		return err
+	}
+	if err = s.recordPublicationChange(ctx, tx, ref.CalendarID, ref.EventID, nil); err != nil {
 		return err
 	}
 	return tx.Commit()
