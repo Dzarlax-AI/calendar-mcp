@@ -375,6 +375,11 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"calendars": items})
 }
 
+type listedEvent struct {
+	*calendar.EventV2
+	SelfResponseStatus string `json:"self_response_status,omitempty"`
+}
+
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	if s.app == nil || s.store == nil {
 		writeError(w, http.StatusServiceUnavailable, "native API is unavailable")
@@ -395,9 +400,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "calendar data is unavailable")
 		return
 	}
-	allowedIDs := make(map[string]struct{}, len(allowed))
+	primaryByID := make(map[string]bool, len(allowed))
 	for _, item := range allowed {
-		allowedIDs[item.ID] = struct{}{}
+		primaryByID[item.ID] = item.googlePrimary
 	}
 	ids := unique(r.URL.Query()["calendar_id"])
 	if len(ids) == 0 {
@@ -409,7 +414,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	sources := make([]calendar.SourceStatus, 0)
 	complete := true
 	for _, id := range ids {
-		if _, ok := allowedIDs[id]; !ok {
+		if _, ok := primaryByID[id]; !ok {
 			writeError(w, http.StatusForbidden, "calendar is unavailable")
 			return
 		}
@@ -424,7 +429,12 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		complete = complete && page.Complete
 	}
 	sortEventsByStart(items)
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "sources": sources, "complete": complete})
+	result := make([]listedEvent, len(items))
+	for i := range items {
+		event := &items[i]
+		result[i] = listedEvent{EventV2: event, SelfResponseStatus: calendar.SelfResponseStatus(*event, primaryByID[event.CalendarID])}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": result, "sources": sources, "complete": complete})
 }
 
 // cachedEvents reads only the locally synchronized event projection. It must
