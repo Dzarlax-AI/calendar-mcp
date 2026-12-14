@@ -147,9 +147,15 @@ npm --prefix frontend run dev:mocks
 
 Open `http://localhost:5173/app`. This serves the frontend workbench with in-memory synthetic `/api/ui` responses only; create, edit, delete, and refresh stay local and reset when Vite restarts. The regular `npm --prefix frontend run dev` command is unchanged and does not install mock routes.
 
+### Dayline devices
+
+Use a trusted proxy that strips incoming identity headers and maps a verified identity to a unique, stable login. A single-owner Cloudflare Access bridge can supply this login. Keep the service inaccessible directly. Configure the explicit administrator list on the server. Restart the server first for migration 032, then start the matching worker. Clearing this list disables device authentication. Revoke individual devices before removing their owner from the list to avoid reactivation if the login is restored.
+
+Open Settings → Devices, enter a name and copy the server URL and app token into Dayline. The browser shows the token for one minute or until Done. Only a digest is stored. Tokens keep the existing native write policy. Revoke stops future API access for that token. Existing local copies and clipboard contents may remain. If issuance is interrupted, inspect the list and revoke the unused entry before creating another.
+
 The Settings page shows the MCP endpoint and can reveal the primary `API_KEY` only after an explicit authenticated, same-origin, CSRF-protected action. The key is absent from the initial HTML and is removed from the page after 30 seconds, when hidden, or when the page exits. Copying uses the browser Clipboard API; the application does not automatically clear the OS clipboard because doing so could overwrite newer clipboard contents. `API_KEY_LEGACY` is never revealed and appears only as a configured/not-configured status. `NATIVE_APP_TOKEN` is never shown in the web UI.
 
-This convenience assumes a single-user Authentik boundary. Every identity accepted by that boundary can retrieve the primary master key, and a compromised browser session can do the same. Before enabling multi-user UI access, replace master-key reveal with independently revocable per-client credentials.
+This convenience assumes a single-user trusted forward-auth boundary. Every identity accepted by that boundary can retrieve the primary master key, and a compromised browser session can do the same. Before enabling multi-user UI access, replace master-key reveal with independently revocable per-client credentials.
 
 ## Quick start with SQLite
 
@@ -206,7 +212,8 @@ Health endpoints:
 | `REST_LISTEN_ADDR` | empty | Optional separate internal REST listener |
 | `API_KEY` | empty | Bearer token or `X-API-Key` accepted by MCP and REST |
 | `API_KEY_LEGACY` | empty | Optional previous key accepted temporarily by MCP and REST during rotation |
-| `NATIVE_APP_TOKEN` | empty | Dedicated Bearer token for the read-only native app API; requires `DATABASE_URL` and is never revealed in web Settings |
+| `NATIVE_APP_TOKEN` | empty | Enables the native API with a dedicated bearer token. Requires `DATABASE_URL`. Settings never reveals this token. |
+| `DAYLINE_DEVICE_ADMINS` | empty | Comma-separated exact verified logins allowed to issue and revoke their own Dayline tokens under Settings → Devices. Requires the native API and trusted ForwardAuth with anonymous UI disabled. |
 | `READ_ONLY_TOKEN` | empty | Dedicated Bearer token for `GET /api/native/v1/cached-events` and `GET /api/native/v1/calendars`; requires `DATABASE_URL` and has no native write access |
 | `NATIVE_APP_WRITES_ENABLED` | `false` | Explicitly permits event writes for the native API token; leave disabled to retain the read-only contract |
 | `NATIVE_APP_TRUSTED_PROXY` | `false` | Explicitly confirms that a public native API is reachable only through a trusted HTTPS reverse proxy |

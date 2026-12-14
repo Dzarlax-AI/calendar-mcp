@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ type Config struct {
 	App             *application.Service
 	CachedEventsApp *application.Service
 	Store           *storage.Store
+	DeviceAdmins    []string
 	Token           string // NATIVE_APP_TOKEN
 	ReadOnlyToken   string // READ_ONLY_TOKEN
 	WritesEnabled   bool
@@ -32,29 +34,30 @@ type Server struct {
 	cachedEventsApp *application.Service
 	store           *storage.Store
 	token           string
+	deviceAdmins    []string
 	readOnlyToken   string
 	writesEnabled   bool
 }
 
 func New(cfg Config) *Server {
-	return &Server{app: cfg.App, cachedEventsApp: cfg.CachedEventsApp, store: cfg.Store, token: cfg.Token, readOnlyToken: cfg.ReadOnlyToken, writesEnabled: cfg.WritesEnabled}
+	return &Server{deviceAdmins: cfg.DeviceAdmins, app: cfg.App, cachedEventsApp: cfg.CachedEventsApp, store: cfg.Store, token: cfg.Token, readOnlyToken: cfg.ReadOnlyToken, writesEnabled: cfg.WritesEnabled}
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	if s.token != "" {
-		mux.Handle("GET /bootstrap", s.authorized(s.token, http.HandlerFunc(s.bootstrap)))
-		mux.Handle("GET /agenda", s.authorized(s.token, http.HandlerFunc(s.agenda)))
-		mux.Handle("GET /events", s.authorized(s.token, http.HandlerFunc(s.events)))
+		mux.Handle("GET /bootstrap", s.authorized(s.token, true, http.HandlerFunc(s.bootstrap)))
+		mux.Handle("GET /agenda", s.authorized(s.token, true, http.HandlerFunc(s.agenda)))
+		mux.Handle("GET /events", s.authorized(s.token, true, http.HandlerFunc(s.events)))
 		if s.writesEnabled {
-			mux.Handle("PUT /display", s.authorized(s.token, http.HandlerFunc(s.updateDisplay)))
-			mux.Handle("POST /events", s.authorized(s.token, http.HandlerFunc(s.createEvent)))
-			mux.Handle("PATCH /events/{calendar_id}/{event_id}", s.authorized(s.token, http.HandlerFunc(s.updateEvent)))
+			mux.Handle("PUT /display", s.authorized(s.token, true, http.HandlerFunc(s.updateDisplay)))
+			mux.Handle("POST /events", s.authorized(s.token, true, http.HandlerFunc(s.createEvent)))
+			mux.Handle("PATCH /events/{calendar_id}/{event_id}", s.authorized(s.token, true, http.HandlerFunc(s.updateEvent)))
 		}
 	}
 	if s.readOnlyToken != "" {
-		mux.Handle("GET /cached-events", s.authorized(s.readOnlyToken, http.HandlerFunc(s.cachedEvents)))
-		mux.Handle("GET /calendars", s.authorized(s.readOnlyToken, http.HandlerFunc(s.readOnlyCalendars)))
+		mux.Handle("GET /cached-events", s.authorized(s.readOnlyToken, false, http.HandlerFunc(s.cachedEvents)))
+		mux.Handle("GET /calendars", s.authorized(s.readOnlyToken, false, http.HandlerFunc(s.readOnlyCalendars)))
 	}
 	return mux
 }
@@ -131,10 +134,19 @@ type cachedEventsResponse struct {
 	Complete bool           `json:"complete"`
 }
 
-func (s *Server) authorized(token string, next http.Handler) http.Handler {
+func (s *Server) authorized(token string, allowDevices bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		provided := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if token == "" || provided == "" || subtle.ConstantTimeCompare([]byte(provided), []byte(token)) != 1 {
+		valid := token != "" && provided != "" && subtle.ConstantTimeCompare([]byte(provided), []byte(token)) == 1
+		if !valid && allowDevices && token != "" && s.store != nil && len(s.deviceAdmins) > 0 && strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			owner, err := s.store.DeviceOwner(r.Context(), provided)
+			if err != nil {
+				writeError(w, http.StatusServiceUnavailable, "device verification unavailable")
+				return
+			}
+			valid = owner != "" && slices.Contains(s.deviceAdmins, owner)
+		}
+		if !valid {
 			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}

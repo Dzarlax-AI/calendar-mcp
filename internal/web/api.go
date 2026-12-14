@@ -261,6 +261,7 @@ type uiControlPlane struct {
 
 type uiBootstrap struct {
 	Username               string                                   `json:"username,omitempty"`
+	DeviceAdmin            bool                                     `json:"device_admin,omitempty"`
 	DiagnosticsOperator    bool                                     `json:"diagnostics_operator"`
 	CSRFToken              string                                   `json:"csrf_token"`
 	Connections            []uiConnection                           `json:"connections"`
@@ -308,7 +309,8 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 		capabilities[item.ID] = capability
 	}
 	writeUIJSON(w, http.StatusOK, uiBootstrap{
-		Username: r.Header.Get("X-authentik-username"), DiagnosticsOperator: containsString(s.config.RawArtifactOperators, r.Header.Get("X-authentik-username")), CSRFToken: s.csrfToken(w, r),
+		DeviceAdmin: s.deviceAdmin(r),
+		Username:    r.Header.Get("X-authentik-username"), DiagnosticsOperator: containsString(s.config.RawArtifactOperators, r.Header.Get("X-authentik-username")), CSRFToken: s.csrfToken(w, r),
 		Connections: control.Connections, Calendars: control.Calendars, Rules: control.Rules, Runs: control.Runs, PendingJobs: control.PendingJobs, Settings: control.Settings,
 		MCPEndpoint: control.Settings.MCPEndpoint, LegacyAPIKeyConfigured: control.Settings.LegacyAPIKeyConfigured,
 		Capabilities: capabilities, Sources: sources,

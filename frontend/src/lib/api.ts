@@ -145,6 +145,22 @@ export function getEvent(calendarId: string, eventId: string): Promise<EventReco
   return request<RawEvent>(`/event?${params.toString()}`).then(normalizeEvent);
 }
 
+export type NativeDevice = { id: string; name: string; created_ms: number };
+
+export function listDevices() {
+  return request<{ devices: NativeDevice[]; server: string }>("/devices", { cache: "no-store" });
+}
+
+export function addDevice(csrf: string, name: string) {
+  return request<{ device: NativeDevice; token: string }>("/devices", {
+    method: "POST", headers: csrfHeaders(csrf), body: JSON.stringify({ name }), cache: "no-store"
+  });
+}
+
+export function revokeDevice(csrf: string, id: string) {
+  return request<void>("/devices/" + encodeURIComponent(id), { method: "DELETE", headers: csrfHeaders(csrf) });
+}
+
 function csrfHeaders(csrfToken: string): HeadersInit {
   return { "X-CSRF-Token": csrfToken };
 }
