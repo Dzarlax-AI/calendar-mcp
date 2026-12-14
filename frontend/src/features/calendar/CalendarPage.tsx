@@ -225,7 +225,7 @@ export default function CalendarPage() {
   }, [eventsQuery.data, sortedSelectedCalendarIds, unavailableIds, disabledIds, staleIds]);
   const baseEventStatus = displayedSourceStatus ? summarizeEventSources(displayedSourceStatus) : null;
   const eventStatus = baseEventStatus?.kind === "syncing" && pollingCapped ? { ...baseEventStatus, kind: "stale" as const, label: "Sync paused; refresh to try again" } : baseEventStatus;
-  const quietSync = wideWeek && (eventStatus?.kind === "syncing" || eventStatus?.kind === "updated");
+  const quietSync = wideWeek && !showUpdatedStatus && eventStatus?.kind === "syncing";
   const visibleEventStatus = quietSync || (eventStatus?.kind === "updated" && !showUpdatedStatus) ? null : eventStatus;
   const hasPendingSources = hasActiveEventSync(eventsQuery.data?.sources);
   const eventsById = useMemo(() => new Map(events.map((event) => [calendarEventKey(event), event])), [events]);
@@ -504,7 +504,7 @@ export default function CalendarPage() {
       <button className="icon-button" aria-label="Toggle sidebar" aria-pressed={persistentSidebar}
         onClick={() => { if (drawer && compactViewport) { setMembers([]); setSurface({kind:"none"}); setSidebar(true); } else setSidebar(!sidebar); }}><PanelLeft size={19}/></button>
       <strong>{miniCalendarDate.toLocaleDateString(undefined,{month:"long",year:"numeric"})}
-        {(eventsQuery.isFetching || eventStatus?.kind === "syncing" || refreshMutation.isPending) &&
+        {(eventsQuery.isFetching || quietSync || refreshMutation.isPending) &&
           <RefreshCw className="week-refresh spin" size={13} role="status" aria-label="Syncing"/>}
       </strong>
       <button className="icon-button" aria-label="Previous period" onClick={() => navigate("prev")}><ChevronLeft size={18}/></button>
