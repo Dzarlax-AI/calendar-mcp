@@ -170,3 +170,28 @@ func (s *Store) publishedRevisionForTest(t *testing.T, id string) (string, error
 	err := s.db.QueryRowContext(t.Context(), s.query("SELECT revision FROM calendar_publications WHERE calendar_id=?"), id).Scan(&revision)
 	return revision, err
 }
+
+func TestPublicationComparisonNormalizesLegacyIDs(t *testing.T) {
+	for _, provider := range []string{"google", "apple", "microsoft"} {
+		raw := cachedTimedEvent("a", "2026-12-14T10:00:00Z", "2026-12-14T11:00:00Z")
+		raw.CalendarID = provider + ":demo"
+		raw.Provider = ""
+		raw.RecurringEventID = "parent"
+		published := raw
+		published.Provider = provider
+		published.ID = provider + ":a"
+		published.RecurringEventID = provider + ":parent"
+		statuses := []CachedSourceStatus{{CalendarID: raw.CalendarID, Provider: provider}}
+		key := raw.CalendarID + "\x00" + published.ID
+		hash := func(e calendar.EventV2) string {
+			return publicationComparisonIndex([]calendar.EventV2{e}, statuses)[key]
+		}
+		if hash(raw) == "" || hash(raw) != hash(published) {
+			t.Fatal(provider, "identity mismatch")
+		}
+		published.Title += "edited"
+		if hash(raw) == hash(published) {
+			t.Fatal(provider, "edit missed")
+		}
+	}
+}
