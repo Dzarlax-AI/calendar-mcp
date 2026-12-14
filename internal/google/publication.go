@@ -3,6 +3,7 @@ package google
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 
@@ -119,6 +120,7 @@ func (p *Provider) ClassifyPublication(ctx context.Context, raw string, events, 
 		}
 	}
 	budget := 32
+	cancelledParents := 0
 	for _, e := range events {
 		id := strings.TrimPrefix(e.RecurringEventID, "google:")
 		if id == "" || c.unavailable[id] || e.Status == "cancelled" {
@@ -140,9 +142,15 @@ func (p *Provider) ClassifyPublication(ctx context.Context, raw string, events, 
 			}
 			return false, err
 		}
-		if m != nil && m.ID == id && m.Status != "cancelled" {
-			c.masters[id] = *m
+		if err := c.rememberParent(id, m); err != nil {
+			return false, err
 		}
+		if m.Status == "cancelled" {
+			cancelledParents++
+		}
+	}
+	if cancelledParents > 0 {
+		log.Printf("calendar publication google cancelled_parents=%d", cancelledParents)
 	}
 	return c.classify(events), nil
 }
