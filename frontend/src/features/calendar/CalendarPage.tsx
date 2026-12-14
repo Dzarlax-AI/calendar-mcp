@@ -162,9 +162,18 @@ export default function CalendarPage() {
     retry: (failureCount, error) => !isSessionExpiredError(error) && failureCount < 1,
     placeholderData: (previous) => previous,
     refetchInterval: (query) => {
-      return eventStatusPollInterval(query.state.data?.sources, pollingAttempts);
+      if (query.state.error) return false;
+      const sources = query.state.data?.sources;
+      const pending = eventStatusPollInterval(sources, pollingAttempts);
+      if (pending || !sources?.some((source) => source.revision)) return pending;
+      const now = Date.now();
+      return sources.reduce((delay, source) => {
+        const remaining = source.valid_until ? Date.parse(source.valid_until) - now : NaN;
+        return remaining > 0 ? Math.min(delay, Math.max(1000, remaining)) : delay;
+      }, 30_000);
     },
     refetchIntervalInBackground: false,
+    refetchOnWindowFocus: (query) => query.state.data?.sources?.some((source) => source.revision) ? "always" : true,
   });
   const responseOrder = eventsQuery.data?.authorityOrder ?? 0;
   const { unavailableIds, disabledIds, staleIds } = useMemo(() => sourceAuthority.selection(responseOrder), [sourceAuthority, authorityVersion, responseOrder]);

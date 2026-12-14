@@ -212,6 +212,7 @@ Health endpoints:
 | `NATIVE_APP_TRUSTED_PROXY` | `false` | Explicitly confirms that a public native API is reachable only through a trusted HTTPS reverse proxy |
 | `ALLOW_UNAUTHENTICATED` | `false` | Explicit local-only escape hatch when no API key is configured |
 | `ENABLE_V2` | `false` | Enables typed internal REST routes under `/api/v2` |
+| `CALENDAR_PUBLICATION_MODE` | `off` | Set on both worker and server. Schema 31 supports `off`, `shadow` and `shared`. The last two require the event read model. |
 | `EVENT_READ_MODEL_ENABLED` | `false` | Enables the platform event read model and background publications. Set to `true` to serve `/mcp`. |
 | `TOKEN_DIR` | `/app/data` | Legacy standalone OAuth token-file directory |
 
@@ -299,7 +300,15 @@ Connect to `/mcp` using Streamable HTTP and the Calendar API key. The trailing-s
 
 The response describes coverage and freshness per source. Fan-out omits sources with expired grants and marks the response incomplete. A terminal page is complete only when every selected range is covered and the traversal has no known omissions.
 
-### Local cache and worker
+### Shared publications (opt-in, schema 31)
+
+Apply the additive migrations to an isolated database first. Keep the API and worker on compatible schema versions. With `shadow`, the legacy readers continue serving responses. The worker copies completed local event generations and the list reader reports aggregate differences and timing. This adds a second local read. It does not attest equivalence for MCP recurrence or deletion evidence.
+
+With `shared`, the web calendar, native event lists and MCP read the same published event rows. The worker replaces the legacy MCP event traversal with local publication, a Google series sync token and Microsoft master lookups when the delta content changes. Apple uses the existing CalDAV projection. An unavailable series or incomplete cancellation evidence limits the corresponding MCP query. A confirmed change takes precedence over the snapshot until reconciliation. A provider read failure leaves the previous snapshot intact. The freshness grace ends 30 seconds after the original due time. Access checks and the MCP proof deadline still apply. Widgets consume the app's last saved agenda.
+
+Before switching, compare authenticated responses on isolated accounts and measure worker load. For rollback, return the worker to `shadow`, verify the legacy publications are current, switch the API to `off`, then switch the worker to `off`. Keep schema 31 in place.
+
+### Local cache and worker (legacy publication path)
 
 `list_calendars`, `get_calendar_capabilities`, `get_events`, `get_event`, `get_event_instances`, and `search_events` read local grants and publications. These reads do not call Google, Microsoft Graph, or CalDAV, refresh an OAuth token, or enqueue work. The worker refreshes grants and publications independently of client requests.
 

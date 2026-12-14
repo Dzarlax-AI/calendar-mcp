@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -63,6 +64,9 @@ func Serve(_ context.Context) error {
 			return fmt.Errorf("migrate storage: %w", err)
 		}
 		platformStore.SetArtifactCipher(cipher)
+		if err := platformStore.ConfigurePublications(os.Getenv("CALENDAR_PUBLICATION_MODE"), cfg.EventReadModelEnabled); err != nil {
+			return err
+		}
 		connectionService = connections.New(platformStore, cipher)
 	}
 

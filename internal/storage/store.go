@@ -42,6 +42,7 @@ var (
 var migrations embed.FS
 
 type Store struct {
+	publicationMode    string
 	db                 *sql.DB
 	dialect            Dialect
 	artifactCipher     *credentials.Cipher
@@ -183,6 +184,10 @@ func validateMigrationSchema(ctx context.Context, db interface {
 		{`SELECT grant_revision, detail_receipt FROM gateway_calendar_grants WHERE 1=0`, "gateway calendar proof schema is missing"},
 		{`SELECT content_revision, mutation_epoch FROM gateway_event_publications WHERE 1=0`, "gateway publication schema is missing"},
 		{`SELECT event_id, series_id, oversized FROM gateway_event_rows WHERE 1=0`, "gateway event schema is missing"},
+		{`SELECT generation, grant_revision, expires_ms FROM calendar_publication_leases WHERE 1=0`, "publication leases are missing"},
+		{`SELECT binding, revision,due_at, series_cursor, input_hash FROM calendar_publications WHERE 1=0`, "calendar publication schema is missing"},
+		{`SELECT event_id, payload_json FROM calendar_publication_events WHERE 1=0`, "published rows are missing"},
+		{`SELECT generation, binding FROM calendar_publication_changes WHERE 1=0`, "publication changes are missing"},
 		{`SELECT phase, receipt_ciphertext FROM gateway_writes WHERE 1=0`, "gateway write receipt schema is missing"},
 		{`SELECT mutation_epoch, settled FROM gateway_write_points WHERE 1=0`, "gateway write projection schema is missing"},
 	} {
@@ -257,6 +262,8 @@ func migrationName(version int) string {
 		return "sync_stop_request"
 	case 29:
 		return "cached_detail_authority"
+	case 31:
+		return "calendar_publications"
 	case 30:
 		return "gateway_cached_reads"
 	default:
@@ -644,6 +651,12 @@ func (s *Store) SetCalendarEnabled(ctx context.Context, id string, enabled bool,
 	}
 	if currentEnabled == enabled {
 		return tx.Commit()
+	}
+	if _, err = tx.ExecContext(ctx, s.query("DELETE FROM calendar_publications WHERE calendar_id=?"), id); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, s.query("DELETE FROM calendar_publication_changes WHERE calendar_id=?"), id); err != nil {
+		return err
 	}
 	newReceipt := renewedSelectionReceipt(provider, receipt)
 	if _, err := tx.ExecContext(ctx, s.query(`UPDATE calendars SET enabled=?, detail_receipt=? WHERE id=?`), enabled, newReceipt, id); err != nil {

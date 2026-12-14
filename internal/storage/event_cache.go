@@ -973,7 +973,14 @@ func (s *Store) ListCachedEvents(ctx context.Context, calendarIDs []string, star
 // ListVisibleCachedEvents returns the projection after revalidating source
 // grants. Mutation reconciliation uses ListCachedEvents and its writer tickets.
 func (s *Store) ListVisibleCachedEvents(ctx context.Context, calendarIDs []string, start, end time.Time) ([]calendar.EventV2, []CachedSourceStatus, error) {
-	return s.listCachedEvents(ctx, calendarIDs, start, end, true)
+	if s.SharedReads() {
+		return s.listPublications(ctx, calendarIDs, start, end, "", time.Now().UTC())
+	}
+	events, statuses, err := s.listCachedEvents(ctx, calendarIDs, start, end, true)
+	if err == nil && s.publicationMode == "shadow" {
+		s.comparePublication(ctx, calendarIDs, start, end, events, statuses)
+	}
+	return events, statuses, err
 }
 
 func (s *Store) listCachedEvents(ctx context.Context, calendarIDs []string, start, end time.Time, checkGrants bool) ([]calendar.EventV2, []CachedSourceStatus, error) {

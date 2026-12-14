@@ -82,6 +82,12 @@ func (s *Store) ReadGatewayEvents(ctx context.Context, req GatewayEventQuery, no
 			out.Incomplete = true
 			continue
 		}
+		if s.SharedReads() {
+			if err := s.readPublishedGateway(ctx, tx, req, grant, now, metadataOnly, &out, &bytes); err != nil {
+				return out, err
+			}
+			continue
+		}
 		if req.EventID != "" {
 			item, receipt, err := s.gatewayReadWritePoint(ctx, tx, grant, req.EventID, now)
 			if err != nil {

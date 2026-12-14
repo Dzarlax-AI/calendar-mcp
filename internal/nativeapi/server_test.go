@@ -912,3 +912,35 @@ func TestAgendaProjection(t *testing.T) {
 		t.Fatal("provider called")
 	}
 }
+
+func TestSharedNativeRoutes(t *testing.T) {
+	h, p, db := testHandler(t, true)
+	ctx := t.Context()
+	const id = "google:primary"
+	if err := db.ConfigurePublications("shared", true); err != nil {
+		t.Fatal(err)
+	}
+	prepareCachedCalendarWithWindow(t, db, id, storage.SyncWindow{Start: time.Date(2026, 8, 27, 0, 0, 0, 0, time.UTC), End: time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)}, "")
+	in, err := db.PreparePublication(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Events = []calendar.EventV2{{ID: "e", Title: "Snapshot", Start: calendar.EventTime{Date: "2026-08-28"}, End: calendar.EventTime{Date: "2026-08-29"}}}
+	if err = db.PublishCalendar(ctx, in, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []string{"/agenda", "/cached-events", "/events"} {
+		token := "native-token"
+		if route == "/cached-events" {
+			token = "read-only-token"
+		}
+		w := request(h, "GET", route+"?start=2026-08-28T00:00:00Z&end=2026-08-29T00:00:00Z&calendar_id=google:primary", token)
+		body := w.Body.String()
+		if w.Code != 200 || !strings.Contains(body, "Snapshot") || !strings.Contains(body, `"complete":true`) || route != "/cached-events" && (!strings.Contains(body, "valid_until") || !strings.Contains(body, "revision")) {
+			t.Fatalf("%s %d %s", route, w.Code, body)
+		}
+	}
+	if p.listCalls+p.calendarCalls != 0 {
+		t.Fatal("unexpected provider call")
+	}
+}

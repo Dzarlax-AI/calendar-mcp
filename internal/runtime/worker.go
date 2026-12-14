@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -74,6 +75,9 @@ func Worker(ctx context.Context) error {
 		return err
 	}
 	store.SetArtifactCipher(cipher)
+	if err := store.ConfigurePublications(os.Getenv("CALENDAR_PUBLICATION_MODE"), cfg.EventReadModelEnabled); err != nil {
+		return err
+	}
 	var listenConfig net.ListenConfig
 	healthListener, err := listenConfig.Listen(ctx, "tcp", cfg.WorkerHealthAddr)
 	if err != nil {
@@ -106,12 +110,14 @@ func Worker(ctx context.Context) error {
 			runGatewayWriteRecovery(waitCtx, store, factory)
 		}()
 		defer func() { stop(); <-writeDone }()
-		publicationDone := make(chan struct{})
-		go func() {
-			defer close(publicationDone)
-			runGatewayPublication(waitCtx, store, factory, gatewayAuthorityTick)
-		}()
-		defer func() { stop(); <-publicationDone }()
+		for _, shared := range []bool{false, true} {
+			if shared && !store.Publishes() || !shared && store.SharedReads() {
+				continue
+			}
+			done := make(chan struct{})
+			go func() { defer close(done); runPublicationQueue(waitCtx, store, factory, gatewayAuthorityTick, shared) }()
+			defer func() { stop(); <-done }()
+		}
 		authorityDone := make(chan struct{})
 		go func() {
 			defer close(authorityDone)

@@ -377,11 +377,13 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 }
 
 type agendaSource struct {
-	CalendarID string `json:"calendar_id"`
-	Provider   string `json:"provider"`
-	Complete   bool   `json:"complete"`
-	Stale      bool   `json:"stale"`
-	Status     string `json:"status"`
+	Revision   string     `json:"revision,omitempty"`
+	ValidUntil *time.Time `json:"valid_until,omitempty"`
+	CalendarID string     `json:"calendar_id"`
+	Provider   string     `json:"provider"`
+	Complete   bool       `json:"complete"`
+	Stale      bool       `json:"stale"`
+	Status     string     `json:"status"`
 }
 
 type listedEvent struct {
@@ -390,6 +392,10 @@ type listedEvent struct {
 }
 
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+	if s.store.SharedReads() {
+		s.agenda(w, r)
+		return
+	}
 	if s.app == nil || s.store == nil {
 		writeError(w, http.StatusServiceUnavailable, "native API is unavailable")
 		return
@@ -526,7 +532,7 @@ func (s *Server) readProjection(w http.ResponseWriter, r *http.Request, agenda b
 				return
 			}
 			ready := st.Status == "ready" && !st.Stale && st.LastSuccessAt != nil && !st.WindowStart.IsZero() && !st.WindowStart.After(start) && !st.WindowEnd.Before(end)
-			sources = append(sources, agendaSource{CalendarID: id, Provider: st.Provider, Status: st.Status, Stale: st.Stale, Complete: ready})
+			sources = append(sources, agendaSource{Revision: st.Revision, ValidUntil: st.ValidUntil(), CalendarID: id, Provider: st.Provider, Status: st.Status, Stale: st.Stale, Complete: ready})
 			complete = complete && ready
 		}
 		summary := r.URL.Query().Get("view") == "summary"
