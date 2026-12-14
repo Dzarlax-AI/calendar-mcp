@@ -44,6 +44,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	if s.token != "" {
 		mux.Handle("GET /bootstrap", s.authorized(s.token, http.HandlerFunc(s.bootstrap)))
+		mux.Handle("GET /agenda", s.authorized(s.token, http.HandlerFunc(s.agenda)))
 		mux.Handle("GET /events", s.authorized(s.token, http.HandlerFunc(s.events)))
 		if s.writesEnabled {
 			mux.Handle("POST /events", s.authorized(s.token, http.HandlerFunc(s.createEvent)))
@@ -252,7 +253,7 @@ func (s *Server) createEvent(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWritableCalendar(w, r, payload.CalendarID) {
 		return
 	}
-	event, err := s.app.CreateEvent(r.Context(), calendar.CreateEventRequestV2{
+	event, err := s.writer().CreateEvent(r.Context(), calendar.CreateEventRequestV2{
 		CalendarID: payload.CalendarID,
 		Event: calendar.EventCreateV2{
 			Title: payload.Title, Description: payload.Description, Location: payload.Location,
@@ -311,7 +312,7 @@ func (s *Server) updateEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scope, expectedETag := ordinaryUpdateScope(existing.Provider, payload.ExpectedETag)
-	result, err := s.app.UpdateEvent(r.Context(), calendar.UpdateEventRequestV2{
+	result, err := s.writer().UpdateEvent(r.Context(), calendar.UpdateEventRequestV2{
 		Ref: calendar.EventRef{CalendarID: calendarID, EventID: eventID},
 		Patch: calendar.EventPatchV2{
 			Title: payload.Title, Description: payload.Description, Location: payload.Location,
@@ -373,6 +374,14 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"calendars": items})
+}
+
+type agendaSource struct {
+	CalendarID string `json:"calendar_id"`
+	Provider   string `json:"provider"`
+	Complete   bool   `json:"complete"`
+	Stale      bool   `json:"stale"`
+	Status     string `json:"status"`
 }
 
 type listedEvent struct {
@@ -441,6 +450,25 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 // not fall back to app.ListEvents: a display request cannot trigger provider
 // network I/O or wait on a slow CalDAV read.
 func (s *Server) cachedEvents(w http.ResponseWriter, r *http.Request) {
+	s.readProjection(w, r, false)
+}
+
+func (s *Server) writer() *application.Service {
+	if s.cachedEventsApp != nil {
+		return s.cachedEventsApp
+	}
+	return s.app
+}
+
+func (s *Server) agenda(w http.ResponseWriter, r *http.Request) {
+	if view := r.URL.Query().Get("view"); view != "" && view != "summary" {
+		writeError(w, http.StatusBadRequest, "unsupported agenda view")
+		return
+	}
+	s.readProjection(w, r, true)
+}
+
+func (s *Server) readProjection(w http.ResponseWriter, r *http.Request, agenda bool) {
 	if s.cachedEventsApp == nil || s.store == nil {
 		writeError(w, http.StatusServiceUnavailable, "cached events are unavailable")
 		return
@@ -469,7 +497,7 @@ func (s *Server) cachedEvents(w http.ResponseWriter, r *http.Request) {
 	readableIDs := make([]string, 0, len(ids))
 	for _, id := range ids {
 		entry, ok := knownIDs[id]
-		if !ok {
+		if !ok || (agenda && (!entry.Available || !entry.Enabled)) {
 			writeError(w, http.StatusForbidden, "calendar is unavailable")
 			return
 		}
@@ -488,6 +516,44 @@ func (s *Server) cachedEvents(w http.ResponseWriter, r *http.Request) {
 		statusByCalendar[status.CalendarID] = status
 	}
 	sortEventsByStart(events)
+	if agenda {
+		sources := make([]agendaSource, 0, len(ids))
+		complete := true
+		for _, id := range ids {
+			st, found := statusByCalendar[id]
+			if !found || st.Status == "unavailable" {
+				writeError(w, http.StatusForbidden, "calendar is unavailable")
+				return
+			}
+			ready := st.Status == "ready" && !st.Stale && st.LastSuccessAt != nil && !st.WindowStart.IsZero() && !st.WindowStart.After(start) && !st.WindowEnd.Before(end)
+			sources = append(sources, agendaSource{CalendarID: id, Provider: st.Provider, Status: st.Status, Stale: st.Stale, Complete: ready})
+			complete = complete && ready
+		}
+		summary := r.URL.Query().Get("view") == "summary"
+		items := make([]listedEvent, 0, len(events))
+		for i := range events {
+			e := &events[i]
+			st, ok := statusByCalendar[e.CalendarID]
+			if !ok || !knownIDs[e.CalendarID].Enabled {
+				continue
+			}
+			if e.Provider == "" {
+				e.Provider, _, _ = strings.Cut(e.CalendarID, ":")
+			}
+			for _, field := range []*string{&e.ID, &e.RecurringEventID} {
+				if *field != "" && e.Provider != "" && !strings.HasPrefix(*field, e.Provider+":") {
+					*field = e.Provider + ":" + *field
+				}
+			}
+			response := cachedSelfResponseStatus(*e, st.GooglePrimary)
+			if summary {
+				e = &calendar.EventV2{ID: e.ID, CalendarID: e.CalendarID, Provider: e.Provider, Title: e.Title, Start: e.Start, End: e.End, Status: e.Status, Transparency: e.Transparency, ReadOnly: true}
+			}
+			items = append(items, listedEvent{EventV2: e, SelfResponseStatus: response})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": items, "sources": sources, "complete": complete})
+		return
+	}
 	items := make([]nativeEvent, 0, len(events))
 	for _, event := range events {
 		if !knownIDs[event.CalendarID].Enabled {
