@@ -944,3 +944,13 @@ func TestSharedNativeRoutes(t *testing.T) {
 		t.Fatal("unexpected provider call")
 	}
 }
+
+func TestInvitationRequiresWriteToken(t *testing.T) {
+	handler, _, _ := testHandler(t, true)
+	if got := request(handler, http.MethodPost, "/events/respond", "read-only-token", "{}").Code; got != http.StatusUnauthorized {
+		t.Fatal(got)
+	}
+	if got := request(handler, http.MethodPost, "/events/respond", "native-token", "{}").Code; got != http.StatusBadRequest {
+		t.Fatal(got)
+	}
+}

@@ -81,3 +81,11 @@
   .dayline-week .week-toolbar { gap:3px; padding-inline:9px; }
   .dayline-week .week-toolbar .view-switcher button { min-width:54px; padding-inline:7px; }
 }
+
+.invitation { margin: 0; padding: 0; min-width: 0; border: none; }
+.invitation legend { font-weight: 600; margin-bottom: 8px; }
+.invitation div { display: flex; gap: 6px; }
+.invitation button { flex: 1; padding: 8px; background: transparent; border-radius: 9px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); color: inherit; cursor: pointer; }
+.invitation button[aria-pressed=true] { background: #5145cd; color: white; opacity: 1; }
+.invitation > button { width: 100%; margin-top: 6px; }
+.invitation-maybe { outline: 1px dashed currentColor; outline-offset: -2px; }

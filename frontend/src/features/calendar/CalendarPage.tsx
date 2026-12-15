@@ -13,7 +13,7 @@ import { PanelLeft, Search, AlignLeft, CalendarDays, ChevronLeft, ChevronRight, 
 import { NavLink } from "react-router-dom";
 import { useBootstrapData } from "../../app/App";
 import { useSourceAuthority } from "../../app/sourceAuthority";
-import { APIError, createEvent, deleteEvent, getEvents, isSessionExpiredError, navigateToApp, refreshCalendars, updateEvent } from "../../lib/api";
+import { respondToInvitation, type Answer, type InvitationChoice, APIError, createEvent, deleteEvent, getEvents, isSessionExpiredError, navigateToApp, refreshCalendars, updateEvent } from "../../lib/api";
 import { type EventStatusSummary, EVENT_STATUS_POLL_MAX_ATTEMPTS, calendarEventKey, canWriteEvent, currentTimeScrollTime, eventStatusPollInterval, filterDeclinedEvents, formatEventDate, formatEventTime, hasActiveEventSync, selectedReadableCalendarIds, sortCalendarIds, summarizeEventSources, toCalendarEvent, toCreatePayload, toEventDraft, toLocalInputValue, toReschedulePayload, toUpdatePayload, toggleAllDayDraft, withMutationScope } from "../../lib/calendar";
 import type { CalendarRecord, EventCreateRequest, EventDraft, EventRecord } from "../../lib/types";
 import { ErrorState, EmptyState, LoadingState } from "../../components/AsyncState";
@@ -193,7 +193,17 @@ export default function CalendarPage() {
   });
   const responseOrder = eventsQuery.data?.authorityOrder ?? 0;
   const { unavailableIds, disabledIds, staleIds } = useMemo(() => sourceAuthority.selection(responseOrder), [sourceAuthority, authorityVersion, responseOrder]);
-  const events = useMemo(() => filterDeclinedEvents((eventsQuery.data?.items ?? []).filter((event) => !unavailableIds.has(event.calendarId) && !staleIds.has(event.calendarId)), settings.hideDeclinedEvents === true), [eventsQuery.data, unavailableIds, staleIds, settings.hideDeclinedEvents]);
+  const [answers, setAnswers] = useState(new Map<string, { versions: string[]; response: Answer; etag?: string; epoch: number }>());
+  const events = useMemo(() => {
+    const available = (eventsQuery.data?.items ?? []).filter(event =>
+      !unavailableIds.has(event.calendarId) && !staleIds.has(event.calendarId));
+    return filterDeclinedEvents(available.map(event => {
+      const saved = answers.get(calendarEventKey(event));
+      if (!saved || !event.etag || !saved.versions.includes(event.etag) ||
+          !sourceAuthority.isCurrent(event.calendarId, saved.epoch)) return event;
+      return { ...event, selfResponseStatus: saved.response, etag: saved.etag };
+    }), settings.hideDeclinedEvents === true);
+  }, [eventsQuery.data, unavailableIds, staleIds, settings.hideDeclinedEvents, answers, sourceAuthority]);
   useEffect(() => {
     setSurface((current) => {
       if ((current.kind === "event" || current.kind === "scope") && !sourceAuthority.isCurrent(current.event.calendarId, current.epoch)) {
@@ -346,6 +356,37 @@ export default function CalendarPage() {
     if (sourceAuthority.isUnavailable(event.calendarId) || (epoch && responseOrder <= epoch)) return null;
     return { event, epoch };
   }
+  const invitation = useMutation({
+    retry: false,
+    mutationFn: ({ event, epoch, choice }: EventAction & { choice: InvitationChoice }) => {
+      if (!isCurrentAction(event, epoch)) throw new Error("Calendar access changed");
+      return respondToInvitation(csrfToken, event, choice);
+    },
+    onSuccess(result, { event, epoch, choice }) {
+      if (result.status === "prepared" || !isCurrentAction(event, epoch)) return;
+      const key = calendarEventKey(event);
+      if (!choice.series && event.etag) {
+        const tag = event.etag;
+        setAnswers(previous => {
+          const next = new Map(previous);
+          const old = previous.get(key);
+          const versions = old?.etag === tag ? [...old.versions, tag] : [tag];
+          next.set(key, { versions, epoch, response: choice.response, etag: result.etag });
+          return next;
+        });
+      }
+      setSurface(current => current.kind === "event" && calendarEventKey(current.event) === key ? { kind: "none" } : current);
+      setNotice(mutationNotice(result.sync_warning ? "Response saved. Calendar refresh delayed." :
+        choice.series ? "Series response saved. Refreshing calendar…" : "Response saved"));
+      invalidateEvents();
+    },
+    onError(error, { event, epoch }) {
+      if (!isCurrentAction(event, epoch)) return;
+      if (isSessionExpiredError(error)) navigateToApp();
+      else setNotice({ message: safeError(error), intent: "error" });
+      invalidateEvents();
+    },
+  });
   const updateMutation = useMutation({
     mutationFn: (args: { event: EventRecord; epoch: number; payload: Parameters<typeof updateEvent>[3]; revert?: () => void }) => {
       if (!isCurrentAction(args.event, args.epoch)) throw new Error("Calendar access changed");
@@ -564,9 +605,10 @@ export default function CalendarPage() {
           const ids = arg.event.extendedProps.members as string[] | undefined;
           const color = arg.event.backgroundColor;
           const minutes = ((arg.event.end?.getTime() ?? 0)-(arg.event.start?.getTime() ?? 0))/60000;
-          return <div className="week-card" style={{backgroundColor: "color-mix(in srgb, "+color+" 16%, white)", color:"color-mix(in srgb, "+color+" 62%, #132335)"}}>
-            {(!ids || minutes >= 35) && <strong>{arg.event.title}</strong>}
-            {ids && minutes>=55 && <strong>{eventsById.get(ids[1])?.title}</strong>}
+          const maybe = (ids ? eventsById.get(ids[0]) : arg.event.extendedProps.event)?.selfResponseStatus === "tentative";
+          return <div className={maybe ? "week-card invitation-maybe" : "week-card"} style={{backgroundColor: "color-mix(in srgb, "+color+" 16%, white)", color:"color-mix(in srgb, "+color+" 62%, #132335)"}}>
+            {(!ids || minutes >= 35) && <strong>{maybe && "Maybe · "}{arg.event.title}</strong>}
+            {ids && minutes>=55 && <strong>{eventsById.get(ids[1])?.selfResponseStatus === "tentative" && "Maybe · "}{eventsById.get(ids[1])?.title}</strong>}
             {ids ? <span>{ids.length} events ↗</span> : minutes >= 40 && arg.event.start && arg.event.end && <span>{time(+arg.event.start)}–{time(+arg.event.end)}</span>}
           </div>;
         }} />
@@ -579,7 +621,17 @@ export default function CalendarPage() {
       <button className="button button-outline" onClick={() => {jump(miniCalendarDate);changeView("timeGridDay");}}>Open day</button>
       <button className="button" onClick={() => {setMembers([]);setExpanded(true);}}>Show separately for dragging</button>
     </aside>}
-    {surface.kind === "event" && isCurrentAction(surface.event, surface.epoch) && (compactLayout ? <SurfaceSheet className="event-drawer" labelledBy="event-details-title" onClose={() => setSurface({ kind: "none" })}><EventDrawer event={surface.event} calendar={calendarById.get(surface.event.calendarId)} onClose={() => setSurface({ kind: "none" })} onEdit={() => openEdit(surface)} onDelete={() => askDelete(surface)} /></SurfaceSheet> : <aside className="event-drawer is-open" aria-label="Event details"><EventDrawer event={surface.event} calendar={calendarById.get(surface.event.calendarId)} onClose={() => setSurface({ kind: "none" })} onEdit={() => openEdit(surface)} onDelete={() => askDelete(surface)} /></aside>)}
+    {surface.kind === "event" && isCurrentAction(surface.event, surface.epoch) && (compactLayout ? <SurfaceSheet className="event-drawer" labelledBy="event-details-title" onClose={() => setSurface({ kind: "none" })}><EventDrawer event={eventsById.get(calendarEventKey(surface.event)) ?? surface.event}
+        controls={<InvitationControls key={calendarEventKey(surface.event)}
+          event={eventsById.get(calendarEventKey(surface.event)) ?? surface.event}
+          busy={invitation.isPending} send={choice => invitation.mutateAsync({
+            event: eventsById.get(calendarEventKey(surface.event)) ?? surface.event, epoch: surface.epoch, choice
+          })} />} calendar={calendarById.get(surface.event.calendarId)} onClose={() => setSurface({ kind: "none" })} onEdit={() => openEdit(surface)} onDelete={() => askDelete(surface)} /></SurfaceSheet> : <aside className="event-drawer is-open" aria-label="Event details"><EventDrawer event={eventsById.get(calendarEventKey(surface.event)) ?? surface.event}
+        controls={<InvitationControls key={calendarEventKey(surface.event)}
+          event={eventsById.get(calendarEventKey(surface.event)) ?? surface.event}
+          busy={invitation.isPending} send={choice => invitation.mutateAsync({
+            event: eventsById.get(calendarEventKey(surface.event)) ?? surface.event, epoch: surface.epoch, choice
+          })} />} calendar={calendarById.get(surface.event.calendarId)} onClose={() => setSurface({ kind: "none" })} onEdit={() => openEdit(surface)} onDelete={() => askDelete(surface)} /></aside>)}
     {surface.kind === "create" && <EventModal mode="create" preset={surface.preset} calendars={calendars.filter((calendar) => !unavailableIds.has(calendar.id))} onClose={() => setSurface({ kind: "none" })} onSave={saveDraft} busy={createMutation.isPending || updateMutation.isPending} />}
     {editEvent && isCurrentAction(editEvent.event, editEvent.epoch) && <EventModal mode="edit" event={editEvent.event} calendars={calendars} onClose={() => setEditEvent(null)} onSave={saveDraft} busy={createMutation.isPending || updateMutation.isPending} />}
     {surface.kind === "scope" && isCurrentAction(surface.event, surface.epoch) && <ScopeDialog event={surface.event} action={surface.action} scopes={calendarById.get(surface.event.calendarId)?.capability.recurrenceScopes} onCancel={() => { if (isCurrentAction(surface.event, surface.epoch)) scopePayloadRef.current?.revert?.(); scopePayloadRef.current = null; setSurface({ kind: "none" }); }} onConfirm={confirmScope} />}
@@ -786,14 +838,49 @@ function MobileMonth({ visibleDate, events, calendars, onNavigate, onSelectDay, 
 function CalendarEventContent({ arg }: { arg: EventContentArg }) {
   const event = arg.event.extendedProps.event as EventRecord | undefined;
   const detailed = shouldShowDetailedEventContent(arg.event.start, arg.event.end, arg.event.allDay);
-  return <div className={`fc-event-inner ${detailed ? "is-detailed" : ""}`}><strong>{arg.timeText && <span className="fc-event-time-label">{arg.timeText}</span>}{arg.event.title}</strong>{event?.location && <span className="fc-event-location">{event.location}</span>}</div>;
+  return <div className={`fc-event-inner ${event?.selfResponseStatus === "tentative" ? "invitation-maybe" : ""} ${detailed ? "is-detailed" : ""}`}><strong>{arg.timeText && <span className="fc-event-time-label">{arg.timeText}</span>}{event?.selfResponseStatus === "tentative" && "Maybe · "}{arg.event.title}</strong>{event?.location && <span className="fc-event-location">{event.location}</span>}</div>;
 }
 
-function EventDrawer({ event, calendar, onClose, onEdit, onDelete }: { event: EventRecord; calendar?: CalendarRecord; onClose: () => void; onEdit: () => void; onDelete: () => void }) {
+const answerLabels = { accepted: "Yes", tentative: "Maybe", declined: "No" } as const;
+function InvitationControls({ event, busy, send }: {
+  event: EventRecord; busy: boolean; send: (choice: InvitationChoice) => ReturnType<typeof respondToInvitation>;
+}) {
+  const [choice, setChoice] = useState<InvitationChoice>();
+  const locked = useRef(false);
+  if (!event.canRespond || !event.etag) return null;
+  async function submit(input: InvitationChoice) {
+    if (locked.current || busy) return;
+    locked.current = true;
+    try {
+      const result = await send(input);
+      setChoice(result.status === "prepared" ? { ...input, masterTag: result.etag } : undefined);
+    } catch {
+      // The page handles session expiry, feedback and refreshing the source.
+      setChoice(undefined);
+    } finally { locked.current = false; }
+  }
+  return <fieldset className="invitation" disabled={busy}>
+    <legend>{busy ? "Checking invitation…" : "Going?"}</legend>
+    <div>{(Object.keys(answerLabels) as Answer[]).map(response =>
+      <button key={response} aria-pressed={event.selfResponseStatus === response}
+        disabled={!!choice || event.selfResponseStatus === response}
+        onClick={() => event.recurrence?.isRecurring ? setChoice({ response, series: false }) :
+          void submit({ response, series: false })}>{answerLabels[response]}</button>)}</div>
+    {choice && <>
+      <p>{answerLabels[choice.response]} · {formatEventDate(event)}</p>
+      {choice.masterTag ? <button onClick={() => void submit(choice)}>Confirm “{answerLabels[choice.response]}” for the entire series</button> :
+        <div><button onClick={() => void submit(choice)}>Only this event</button>
+          <button onClick={() => void submit({ ...choice, series: true })}>Entire series…</button></div>}
+      <button onClick={() => setChoice(undefined)}>Cancel</button>
+    </>}
+  </fieldset>;
+}
+
+function EventDrawer({ event, controls, calendar, onClose, onEdit, onDelete }: { controls: React.ReactNode; event: EventRecord; calendar?: CalendarRecord; onClose: () => void; onEdit: () => void; onDelete: () => void }) {
   const editable = !event.readOnly && Boolean(calendar?.capability.write);
   const calendarIdentity = calendar ? `${calendar.name} (${calendar.accountLabel ?? providerLabel(calendar.provider)})` : event.calendarId;
   const videoURL = event.conference?.entry_points?.find((entry) => entry.type === "video" && isExternalURL(entry.uri))?.uri;
-  return <><div className="drawer-header"><span id="event-details-title">Event details</span><button className="icon-button" onClick={onClose} aria-label="Close event details"><X size={20} /></button></div><div className="drawer-content"><div className="drawer-title-row"><h2>{event.title || "Untitled event"}</h2></div><div className="event-source"><span className="source-swatch" style={{ backgroundColor: calendar?.color }} /><span>{calendar?.name ?? event.calendarId}</span><span className="source-provider">{calendar?.accountLabel ?? providerLabel(calendar?.provider ?? event.source ?? "calendar")}</span>{event.readOnly && <span className="readonly-label">Read only</span>}</div><div className="drawer-divider" /><div className="detail-row"><Clock3 className="detail-icon" size={18} /><div><strong>{formatEventDate(event)}</strong><span>{formatEventTime(event)}</span>{event.recurrence?.isRecurring && <span>Repeats</span>}</div></div>{event.location && <div className="detail-row"><MapPin className="detail-icon" size={18} /><div><strong>Location</strong><span>{event.location}</span></div></div>}{videoURL && <div className="detail-row"><Video className="detail-icon" size={18} /><div><strong>{event.conference?.solution || "Video meeting"}</strong><a className="event-link" href={videoURL} target="_blank" rel="noreferrer">Join video meeting</a></div></div>}{event.description && <div className="detail-row"><AlignLeft className="detail-icon" size={18} /><div><strong>Description</strong>{event.descriptionFormat === "html" ? <HtmlDescription html={event.description} /> : <span className="description-text">{event.description}</span>}</div></div>}{event.htmlLink && isExternalURL(event.htmlLink) && <div className="drawer-meta"><a className="event-link" href={event.htmlLink} target="_blank" rel="noreferrer">Open in calendar</a></div>}<div className="drawer-meta"><span>Calendar</span><strong title={calendarIdentity}>{calendarIdentity}</strong></div></div><div className="drawer-actions"><button className="button button-outline" disabled={!editable} onClick={onEdit}>Edit</button><button className="button button-danger" disabled={!editable || !calendar?.capability.delete} onClick={onDelete}>Delete</button></div></>;
+  return <><div className="drawer-header"><span id="event-details-title">Event details</span><button className="icon-button" onClick={onClose} aria-label="Close event details"><X size={20} /></button></div><div className="drawer-content"><div className="drawer-title-row"><h2>{event.title || "Untitled event"}</h2></div><div className="event-source"><span className="source-swatch" style={{ backgroundColor: calendar?.color }} /><span>{calendar?.name ?? event.calendarId}</span><span className="source-provider">{calendar?.accountLabel ?? providerLabel(calendar?.provider ?? event.source ?? "calendar")}</span>{event.readOnly && <span className="readonly-label">Read only</span>}</div><div className="drawer-divider" /><div className="detail-row"><Clock3 className="detail-icon" size={18} /><div><strong>{formatEventDate(event)}</strong><span>{formatEventTime(event)}</span>{event.recurrence?.isRecurring && <span>Repeats</span>}</div></div>{controls}{event.location && <div className="detail-row"><MapPin className="detail-icon" size={18} /><div><strong>Location</strong><span>{event.location}</span></div></div>}{videoURL && <div className="detail-row"><Video className="detail-icon" size={18} /><div><strong>{event.conference?.solution || "Video meeting"}</strong><a className="event-link" href={videoURL} target="_blank" rel="noreferrer">Join video meeting</a></div></div>}{event.description && <div className="detail-row"><AlignLeft className="detail-icon" size={18} /><div><strong>Description</strong>{event.descriptionFormat === "html" ? <HtmlDescription html={event.description} /> : <span className="description-text">{event.description}</span>}</div></div>}{event.htmlLink && isExternalURL(event.htmlLink) && <div className="drawer-meta"><a className="event-link" href={event.htmlLink} target="_blank" rel="noreferrer">Open in calendar</a></div>}<div className="drawer-meta"><span>Calendar</span><strong title={calendarIdentity}>{calendarIdentity}</strong></div></div><div className="drawer-actions"><button className="button button-outline" disabled={!editable} onClick={onEdit}>Edit</button><button className="button button-danger" disabled={!editable || !calendar?.capability.delete} onClick={onDelete}>Delete</button></div></>;
 }
 
 function isExternalURL(value: string): boolean {

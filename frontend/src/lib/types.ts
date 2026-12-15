@@ -175,6 +175,7 @@ export type EventRecord = {
   htmlLink?: string;
   conference?: { solution?: string; entry_points?: Array<{ type: string; uri: string; label?: string }> };
   readOnly?: boolean;
+  canRespond?: boolean;
   selfResponseStatus?: "accepted" | "declined" | "tentative" | "needsAction";
   source?: string;
   recurrence?: RecurrenceInfo;

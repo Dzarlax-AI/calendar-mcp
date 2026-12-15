@@ -51,6 +51,7 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET /events", s.authorized(s.token, true, http.HandlerFunc(s.events)))
 		if s.writesEnabled {
 			mux.Handle("PUT /display", s.authorized(s.token, true, http.HandlerFunc(s.updateDisplay)))
+			mux.Handle("POST /events/respond", s.authorized(s.token, true, http.HandlerFunc(s.respond)))
 			mux.Handle("POST /events", s.authorized(s.token, true, http.HandlerFunc(s.createEvent)))
 			mux.Handle("PATCH /events/{calendar_id}/{event_id}", s.authorized(s.token, true, http.HandlerFunc(s.updateEvent)))
 		}
@@ -281,6 +282,24 @@ func (s *Server) createEvent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, event)
 }
 
+func (s *Server) respond(w http.ResponseWriter, r *http.Request) {
+	if s.store == nil || s.writer() == nil {
+		writeError(w, 503, "unavailable")
+		return
+	}
+	var in application.InvitationRequest
+	if decodeJSONPayload(w, r, &in) != nil {
+		writeError(w, 400, "invalid invitation")
+		return
+	}
+	result, err := s.writer().Invitation(r.Context(), s.store, in)
+	if err != nil {
+		writeApplicationError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 func (s *Server) updateEvent(w http.ResponseWriter, r *http.Request) {
 	if s.app == nil || s.store == nil {
 		writeError(w, http.StatusServiceUnavailable, "native API is unavailable")
@@ -400,6 +419,7 @@ type agendaSource struct {
 }
 
 type listedEvent struct {
+	CanRespond bool `json:"can_respond,omitempty"`
 	*calendar.EventV2
 	SelfResponseStatus string `json:"self_response_status,omitempty"`
 }
@@ -460,7 +480,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	result := make([]listedEvent, len(items))
 	for i := range items {
 		event := &items[i]
-		result[i] = listedEvent{EventV2: event, SelfResponseStatus: calendar.SelfResponseStatus(*event, primaryByID[event.CalendarID])}
+		result[i] = listedEvent{CanRespond: s.writesEnabled && application.CanRespond(*event, primaryByID[event.CalendarID]), EventV2: event, SelfResponseStatus: calendar.SelfResponseStatus(*event, primaryByID[event.CalendarID])}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": result, "sources": sources, "complete": complete})
 }
@@ -568,7 +588,7 @@ func (s *Server) readProjection(w http.ResponseWriter, r *http.Request, agenda b
 			if summary {
 				e = &calendar.EventV2{ID: e.ID, CalendarID: e.CalendarID, Provider: e.Provider, Title: e.Title, Start: e.Start, End: e.End, Status: e.Status, Transparency: e.Transparency, ReadOnly: true}
 			}
-			items = append(items, listedEvent{EventV2: e, SelfResponseStatus: response})
+			items = append(items, listedEvent{CanRespond: !summary && s.writesEnabled && application.CanRespond(*e, st.GooglePrimary), EventV2: e, SelfResponseStatus: response})
 		}
 		s.writeWithDisplay(w, r, map[string]any{"items": items, "sources": sources, "complete": complete})
 		return

@@ -3,6 +3,7 @@ package google
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	gcal "google.golang.org/api/calendar/v3"
@@ -58,7 +59,7 @@ func (p *Provider) RespondToEventV2(ctx context.Context, request calendar.Respon
 	}
 	var self *gcal.EventAttendee
 	for _, attendee := range existing.Attendees {
-		if attendee.Self {
+		if attendee != nil && attendee.Self {
 			copy := *attendee
 			self = &copy
 			break
@@ -67,8 +68,28 @@ func (p *Provider) RespondToEventV2(ctx context.Context, request calendar.Respon
 	if self == nil {
 		return nil, calendar.DefinitiveNoDispatch(invalidGoogleArgument(fmt.Errorf("the authenticated user is not an attendee of this event")))
 	}
+	if request.InvitationScope != "" {
+		master := len(existing.Recurrence) > 0 && existing.RecurringEventId == ""
+		if existing.Id != request.Ref.EventID || existing.Etag == "" || existing.Etag != request.ExpectedETag {
+			return nil, calendar.DefinitiveNoDispatch(calendar.NewAPIError(calendar.ErrorConflict, "invitation changed"))
+		}
+		if (request.InvitationScope == "series") != master || (existing.Status != "confirmed" && existing.Status != "tentative") ||
+			existing.Organizer == nil || existing.Organizer.Self || self.Organizer || self.Resource || self.Email == "" || strings.EqualFold(existing.Organizer.Email, self.Email) {
+			return nil, calendar.DefinitiveNoDispatch(invalidGoogleArgument(fmt.Errorf("invalid invitation")))
+		}
+		count := 0
+		for _, a := range existing.Attendees {
+			if a != nil && a.Self {
+				count++
+			}
+		}
+		if count != 1 {
+			return nil, calendar.DefinitiveNoDispatch(invalidGoogleArgument(fmt.Errorf("ambiguous participant")))
+		}
+	} else {
+		self.Comment = request.Comment
+	}
 	self.ResponseStatus = responseStatus
-	self.Comment = request.Comment
 	patch := &gcal.Event{Attendees: []*gcal.EventAttendee{self}, AttendeesOmitted: true}
 	patch.ForceSendFields = append(patch.ForceSendFields, "AttendeesOmitted")
 	call := p.svc.Events.Patch(request.Ref.CalendarID, request.Ref.EventID, patch).SendUpdates(sendUpdates)

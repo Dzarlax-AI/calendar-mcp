@@ -73,7 +73,7 @@ func (s *Service) RespondToEvent(ctx context.Context, request calendar.RespondTo
 		return nil, unsupported(provider.Name(), request.Ref.CalendarID, "event responses are not supported")
 	}
 	prefixedCalendarID := request.Ref.CalendarID
-	if err := s.validateNotifications(ctx, provider, rawRef.CalendarID, prefixedCalendarID, &request.Notifications); err != nil {
+	if err := s.validateNotificationAccess(ctx, provider, rawRef.CalendarID, prefixedCalendarID, &request.Notifications, request.InvitationScope != ""); err != nil {
 		return nil, err
 	}
 	request.Ref = rawRef

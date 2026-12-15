@@ -66,9 +66,9 @@ export function weekCards(events: EventRecord[], calendars: Map<string, Calendar
 type Rows = { events: EventRecord[]; calendars: Map<string, CalendarRecord>; select: (event: EventRecord) => void };
 export function MeetingRow({ event, calendars, select }: Omit<Rows, "events"> & { event: EventRecord }) {
   const cal = calendars.get(event.calendarId);
-  return <button className="week-meeting" onClick={() => select(event)}>
+  return <button className={event.selfResponseStatus === "tentative" ? "week-meeting invitation-maybe" : "week-meeting"} onClick={() => select(event)}>
     <time>{event.allDay ? "All day" : time(event.start)}</time>
-    <span style={{ borderColor: cal?.color }}><strong>{event.title || "Untitled event"}</strong>
+    <span style={{ borderColor: cal?.color }}><strong>{event.selfResponseStatus === "tentative" && "Maybe · "}{event.title || "Untitled event"}</strong>
       <small>{event.allDay ? "" : time(event.end) + " · "}{cal?.name}</small>
     </span></button>;
 }
