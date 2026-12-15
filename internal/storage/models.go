@@ -6,7 +6,7 @@ import (
 	"calendar-mcp/internal/calendar"
 )
 
-const SchemaVersion = 32
+const SchemaVersion = 33
 
 type Connection struct {
 	ID, Provider, AccountFingerprint, DisplayName, Status string
@@ -22,7 +22,7 @@ type Connection struct {
 type Calendar struct {
 	ID, ConnectionID, ProviderCalendarID, Name, Timezone string
 	CanRead, CanWrite, SupportsRecurrence                bool
-	GooglePrimary                                        bool
+	GooglePrimary, HiddenByDefault, ConnectedGoogle      bool
 	Enabled                                              bool
 	DetailReceipt                                        string
 	DiscoveredAt                                         time.Time

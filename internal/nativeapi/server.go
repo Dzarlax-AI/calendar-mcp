@@ -156,15 +156,17 @@ func (s *Server) authorized(token string, allowDevices bool, next http.Handler) 
 }
 
 type calendarResponse struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	TimeZone      string `json:"time_zone,omitempty"`
-	Color         string `json:"color,omitempty"`
-	CanRead       bool   `json:"can_read"`
-	CanWrite      bool   `json:"can_write"`
-	ReadOnly      bool   `json:"read_only"`
-	googlePrimary bool   `json:"-"`
-	enabled       bool   `json:"-"`
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	TimeZone           string `json:"time_zone,omitempty"`
+	Color              string `json:"color,omitempty"`
+	CanRead            bool   `json:"can_read"`
+	CanWrite           bool   `json:"can_write"`
+	ReadOnly           bool   `json:"read_only"`
+	HiddenByDefault    bool   `json:"hidden_by_default"`
+	invitationEligible bool
+	googlePrimary      bool `json:"-"`
+	enabled            bool `json:"-"`
 }
 
 func (s *Server) calendars(r *http.Request, includeDisabled bool) ([]calendarResponse, error) {
@@ -178,7 +180,7 @@ func (s *Server) calendars(r *http.Request, includeDisabled bool) ([]calendarRes
 			continue
 		}
 		canWrite := s.writesEnabled && item.CanWrite
-		result = append(result, calendarResponse{ID: item.ID, Name: item.Name, TimeZone: item.Timezone, CanRead: true, CanWrite: canWrite, ReadOnly: !canWrite, googlePrimary: strings.HasPrefix(item.ID, "google:") && item.GooglePrimary, enabled: item.Enabled})
+		result = append(result, calendarResponse{HiddenByDefault: item.HiddenByDefault, invitationEligible: item.InvitationEligible(), ID: item.ID, Name: item.Name, TimeZone: item.Timezone, CanRead: true, CanWrite: canWrite, ReadOnly: !canWrite, googlePrimary: strings.HasPrefix(item.ID, "google:") && item.GooglePrimary, enabled: item.Enabled})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result, nil
@@ -448,8 +450,10 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "calendar data is unavailable")
 		return
 	}
+	eligible := make(map[string]bool, len(allowed))
 	primaryByID := make(map[string]bool, len(allowed))
 	for _, item := range allowed {
+		eligible[item.ID] = item.invitationEligible
 		primaryByID[item.ID] = item.googlePrimary
 	}
 	ids := unique(r.URL.Query()["calendar_id"])
@@ -480,7 +484,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	result := make([]listedEvent, len(items))
 	for i := range items {
 		event := &items[i]
-		result[i] = listedEvent{CanRespond: s.writesEnabled && application.CanRespond(*event, primaryByID[event.CalendarID]), EventV2: event, SelfResponseStatus: calendar.SelfResponseStatus(*event, primaryByID[event.CalendarID])}
+		result[i] = listedEvent{CanRespond: s.writesEnabled && application.CanRespond(*event, eligible[event.CalendarID]), EventV2: event, SelfResponseStatus: calendar.SelfResponseStatus(*event, primaryByID[event.CalendarID])}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": result, "sources": sources, "complete": complete})
 }
@@ -588,7 +592,7 @@ func (s *Server) readProjection(w http.ResponseWriter, r *http.Request, agenda b
 			if summary {
 				e = &calendar.EventV2{ID: e.ID, CalendarID: e.CalendarID, Provider: e.Provider, Title: e.Title, Start: e.Start, End: e.End, Status: e.Status, Transparency: e.Transparency, ReadOnly: true}
 			}
-			items = append(items, listedEvent{CanRespond: !summary && s.writesEnabled && application.CanRespond(*e, st.GooglePrimary), EventV2: e, SelfResponseStatus: response})
+			items = append(items, listedEvent{CanRespond: !summary && s.writesEnabled && application.CanRespond(*e, st.GooglePrimary && knownIDs[e.CalendarID].InvitationEligible), EventV2: e, SelfResponseStatus: response})
 		}
 		s.writeWithDisplay(w, r, map[string]any{"items": items, "sources": sources, "complete": complete})
 		return

@@ -147,6 +147,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /privacy", http.HandlerFunc(s.publicPage("privacy")))
 	mux.Handle("GET /terms", http.HandlerFunc(s.publicPage("terms")))
 	mux.Handle("GET /oauth/{provider}/callback", http.HandlerFunc(s.oauthCallback))
+	mux.Handle("PUT /api/ui/calendars/visibility", noStore(s.uiProtected(s.jsonMutating(http.HandlerFunc(s.setCalendarVisibility)))))
 	mux.Handle("GET /api/ui/devices", noStore(s.uiProtected(http.HandlerFunc(s.devices))))
 	mux.Handle("POST /api/ui/devices", noStore(s.uiProtected(s.jsonMutating(http.HandlerFunc(s.devices)))))
 	mux.Handle("DELETE /api/ui/devices/{id}", noStore(s.uiProtected(s.jsonMutating(http.HandlerFunc(s.devices)))))

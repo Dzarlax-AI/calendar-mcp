@@ -165,6 +165,13 @@ function csrfHeaders(csrfToken: string): HeadersInit {
   return { "X-CSRF-Token": csrfToken };
 }
 
+export function setCalendarVisibility(csrfToken: string, id: string, hidden: boolean) {
+  return request<void>("/calendars/visibility", {
+    method: "PUT", headers: csrfHeaders(csrfToken),
+    body: JSON.stringify({ calendar_id: id, hidden_by_default: hidden }),
+  });
+}
+
 export function createEvent(csrfToken: string, payload: EventCreateRequest): Promise<EventRecord> {
   return request<RawEvent>("/events", { method: "POST", headers: csrfHeaders(csrfToken), body: JSON.stringify(payload) }).then(normalizeEvent);
 }
@@ -215,7 +222,7 @@ export function deleteEvent(csrfToken: string, calendarId: string, eventId: stri
   }).then((result) => ({ warnings: safeWarnings(result.warnings) }));
 }
 
-type RawCalendar = { id: string; name: string; provider?: string; connection_name?: string; time_zone?: string; timezone?: string; can_read?: boolean; can_write?: boolean; supports_recurrence?: boolean; enabled?: boolean; color?: string };
+type RawCalendar = { id: string; name: string; provider?: string; connection_name?: string; time_zone?: string; timezone?: string; can_read?: boolean; can_write?: boolean; supports_recurrence?: boolean; enabled?: boolean; hidden_by_default?: boolean; color?: string };
 type RawBootstrap = Omit<Bootstrap, "calendars" | "connections" | "settings" | "rules" | "runs"> & { calendars: RawCalendar[]; capabilities?: Record<string, RawCalendarCapabilities>; connections: Array<{ id: string; provider: string; display_name?: string; label?: string; status: string; connect_url?: string; can_reconnect?: boolean; email?: string }>; rules: RawRule[]; runs: RawRun[]; settings: Bootstrap["settings"] & { mcp_endpoint?: string; legacy_api_key_configured?: boolean; hide_declined_events?: boolean } };
 type RawRule = { id: string; source_calendar_id?: string; target_calendar_id?: string; state?: string; control_status?: string; sync_mode?: string; notification_policy?: string; next_run_at?: string; created_at?: string; updated_at?: string };
 type RawRun = { id: string; rule_id?: string; job_id?: string; stop_requested?: boolean; trigger?: string; outcome?: string; started_at?: string; finished_at?: string; error_summary?: string; error_code?: string; created_count?: number; updated_count?: number; deleted_count?: number };
@@ -238,6 +245,7 @@ function normalizeBootstrap(raw: RawBootstrap): Bootstrap {
       accountLabel: calendar.connection_name,
       timezone: calendar.time_zone ?? calendar.timezone,
       color: calendar.color ?? colors[index % colors.length],
+      hiddenByDefault: calendar.hidden_by_default,
       enabled: calendar.enabled !== false,
       providerAccess: { read: calendar.can_read ?? null, write: calendar.can_write ?? null },
       readOnly: calendar.enabled === false || (capability?.read_only ?? !calendar.can_write),

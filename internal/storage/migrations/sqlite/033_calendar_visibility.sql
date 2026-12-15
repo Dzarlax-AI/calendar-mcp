@@ -1,0 +1,1 @@
+ALTER TABLE calendars ADD COLUMN hidden_by_default BOOLEAN NOT NULL DEFAULT FALSE;

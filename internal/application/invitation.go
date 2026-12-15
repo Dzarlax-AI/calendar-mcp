@@ -63,7 +63,7 @@ func (s *Service) Invitation(ctx context.Context, catalog InvitationCatalog, in 
 	allowed := false
 	for _, c := range calendars {
 		if c.ID == in.CalendarID {
-			allowed = c.Enabled && c.GooglePrimary && c.CanRead && c.CanWrite
+			allowed = c.InvitationEligible()
 			break
 		}
 	}
