@@ -8,10 +8,14 @@ import (
 	"calendar-mcp/internal/storage"
 )
 
-type inviteCatalog struct{ writable bool }
+type inviteCatalog struct{ owner bool }
 
 func (c inviteCatalog) ListAllCalendars(context.Context) ([]storage.Calendar, error) {
-	return []storage.Calendar{{ID: "google:cal", Enabled: true, CanRead: true, CanWrite: c.writable, GooglePrimary: true}}, nil
+	role := "reader"
+	if c.owner {
+		role = "owner"
+	}
+	return []storage.Calendar{{ConnectedGoogle: true, DetailReceipt: role + ":2316b34a-b35e-46cb-bce9-dbd51b3bb203", ID: "google:cal", Enabled: true, CanRead: true, CanWrite: false, GooglePrimary: true}}, nil
 }
 
 type inviteProvider struct {
@@ -94,5 +98,38 @@ func TestInvitationTargets(t *testing.T) {
 	}
 	if len(model.scheduled) != 2 || len(p.writes) != 2 || p.writes[0].Ref.EventID != "date" || p.writes[1].Ref.EventID != "parent" || p.writes[1].ExpectedETag != "parent-v1" || p.writes[1].Notifications != calendar.NotificationsNone {
 		t.Fatal("wrong dispatch")
+	}
+}
+
+func TestInvitationRoleAndRevocation(t *testing.T) {
+	const suffix = ":2316b34a-b35e-46cb-bce9-dbd51b3bb203"
+	c := storage.Calendar{ID: "google:cal", ConnectedGoogle: true, GooglePrimary: true, Enabled: true, CanRead: true, CanWrite: true}
+	for _, receipt := range []string{"", "owner:bad", "reader" + suffix, "writerWithoutPrivateAccess" + suffix} {
+		c.DetailReceipt = receipt
+		if c.InvitationEligible() {
+			t.Fatal("unverified role accepted")
+		}
+	}
+	c.DetailReceipt = "writer" + suffix
+	c.CanWrite = false
+	if !c.InvitationEligible() {
+		t.Fatal("writer cannot respond")
+	}
+	for _, flag := range []*bool{&c.GooglePrimary, &c.ConnectedGoogle, &c.CanRead, &c.Enabled} {
+		*flag = false
+		if c.InvitationEligible() {
+			t.Fatal("unavailable calendar accepted")
+		}
+		*flag = true
+	}
+	p := &inviteProvider{stubV2Provider: stubV2Provider{name: "google", capabilities: calendar.CalendarCapabilities{NotificationPolicies: []calendar.NotificationPolicy{calendar.NotificationsNone}}}}
+	svc := New(calendar.NewRegistry([]calendar.Provider{p}), WithEventReadModel(&stubEventReadModel{}))
+	in := InvitationRequest{CalendarID: "google:cal", EventID: "google:date", Response: "accepted", Scope: "instance", ExpectedETag: "date-v1"}
+	if _, err := svc.Invitation(t.Context(), inviteCatalog{true}, in); err == nil || len(p.writes) != 0 {
+		t.Fatal("revoked capability did not block response")
+	}
+	p.capabilities.Operations.Respond = true
+	if _, err := svc.Invitation(t.Context(), inviteCatalog{true}, in); err != nil || len(p.writes) != 1 {
+		t.Fatal("accept failed", err)
 	}
 }

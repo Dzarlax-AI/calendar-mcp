@@ -1,11 +1,12 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { CheckCircle2, ChevronRight, CircleAlert, ExternalLink, KeyRound, Link2, ListChecks, PlayCircle, Plus, RefreshCw, Settings2, ShieldCheck } from "lucide-react";
 import { useBootstrapData } from "../../app/App";
 import { Devices } from "./Devices";
-import { getSyncRunPreview } from "../../lib/api";
+import { getSyncRunPreview, setCalendarVisibility, isSessionExpiredError, navigateToApp } from "../../lib/api";
 import { EmptyState } from "../../components/AsyncState";
-import type { CalendarRecord, SyncPreview } from "../../lib/types";
+import type { Bootstrap, CalendarRecord, SyncPreview } from "../../lib/types";
 
 export type ControlPlaneSection = "connections" | "rules" | "rule-new" | "settings";
 
@@ -120,8 +121,42 @@ function RunPreview({ id }: { id: string }) {
   return <div className="run-preview"><button className="button button-outline" type="button" aria-expanded={open} onClick={() => void toggle()}>{open ? "Hide details" : "View dry run details"}</button>{open && <div>{error ? <p role="alert">Could not load dry run details.</p> : !data ? <p role="status">Loading details…</p> : data.status !== "available" ? <p>{data.status === "expired" ? "Details expired after seven days." : "Details are unavailable for this run. Run a new dry run to see them."}</p> : <><p>These are estimates, not a guarantee of the next sync. An unchecked target has not been verified.</p>{data.preview?.target_status === "not_checked" && <p role="status">Source-only preview. The destination was not checked.</p>}{data.preview?.truncated && <p role="status">Only the first 1000 of {data.preview.total} actions are shown.</p>}<div className="run-preview-filters"><label>Action <select value={action} onChange={(e) => setAction(e.target.value)}><option value="all">All</option><option value="candidate">Candidate</option><option value="create">Create</option><option value="update">Update</option><option value="delete">Delete</option><option value="skip">Skip</option></select></label>{" "}<label>Target <select value={target} onChange={(e) => setTarget(e.target.value)}><option value="all">All</option><option value="not_checked">Not checked</option><option value="found">Found</option><option value="not_found">Not found</option></select></label></div><ul className="run-preview-list">{entries.map((entry, i) => <li key={i}><strong>{entry.action}: {entry.title || "Untitled event"}</strong>{" · "}{entry.start.date || entry.start.date_time || "Time unavailable"}{" · "}{previewReasons[entry.reason] ?? "Action estimated"}{" · "}{previewKinds[entry.kind] ?? "Event"}{" · "}{entry.target_status === "not_checked" ? "Target not checked" : entry.target_status === "found" ? "Target found" : "Target not found"}</li>)}</ul>{entries.length === 0 && <p>No actions match these filters.</p>}</>}</div>}</div>;
 }
 
+function CalendarDefaults({ csrfToken, calendars }: { csrfToken: string; calendars: CalendarRecord[] }) {
+  const client = useQueryClient();
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const available = calendars.filter(c => c.capability.read && typeof c.hiddenByDefault === "boolean");
+  if (!available.length) return null;
+
+  async function change(id: string, hidden: boolean) {
+    setMessage("");
+    setSaving(true);
+    try {
+      await setCalendarVisibility(csrfToken, id, hidden);
+      await client.cancelQueries({ queryKey: ["bootstrap"] });
+      client.setQueryData<Bootstrap>(["bootstrap"], current => current?.csrf_token === csrfToken ? {
+        ...current, calendars: current.calendars.map(c => c.id === id ? { ...c, hiddenByDefault: hidden } : c)
+      } : current);
+    } catch (error) {
+      if (isSessionExpiredError(error)) navigateToApp();
+      else setMessage("Could not confirm the new calendar default. Refresh to check.");
+    } finally { setSaving(false); }
+  }
+
+  return <section className="surface-panel">
+    <div className="panel-heading"><div><h2>Hide by default</h2>
+      <p>Checked calendars keep syncing. Local selections override these defaults until you choose “Use server defaults” in the calendar sidebar.</p></div></div>
+    {available.map(c => <label className="calendar-default-row" key={c.id}>
+      <input type="checkbox" checked={c.hiddenByDefault} disabled={saving}
+        onChange={e => void change(c.id, e.target.checked)} />
+      <span>{c.name} · {c.accountLabel || providerLabel(c.provider)}</span>
+    </label>)}
+    {message && <p role="alert">{message}</p>}
+  </section>;
+}
+
 function Settings({ csrfToken }: { csrfToken: string }) {
-  const { settings, device_admin } = useBootstrapData();
+  const { settings, device_admin, calendars } = useBootstrapData();
   const [token, setToken] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -137,7 +172,7 @@ function Settings({ csrfToken }: { csrfToken: string }) {
     } catch (error) { setToken(""); setMessage(error instanceof Error ? error.message : "The MCP key could not be revealed."); }
     finally { setBusy(false); }
   }
-  return <div className="settings-grid">{device_admin && <Devices csrfToken={csrfToken} />}<section className="surface-panel"><div className="panel-heading"><div><h2>Calendar display</h2><p>This setting syncs across browsers and connected Dayline apps. Events with unknown responses remain visible.</p></div><Settings2 size={17} className="panel-icon" /></div><form action="/settings/calendar-display" method="post"><input type="hidden" name="csrf_token" value={csrfToken} /><input type="hidden" name="hide_declined_events" value={settings.hideDeclinedEvents ? "false" : "true"} /><p>Hide declined events: <strong>{settings.hideDeclinedEvents ? "On" : "Off"}</strong></p><button className="button button-outline" type="submit">{settings.hideDeclinedEvents ? "Show declined events" : "Hide declined events"}</button></form></section><section className="surface-panel"><div className="panel-heading"><div><h2>Browser API</h2><p>The React client uses same-origin authenticated requests.</p></div><Settings2 size={17} className="panel-icon" /></div><div className="settings-list"><div><span>MCP endpoint</span><strong>{settings.mcpEndpoint ?? settings.publicURL ?? "Not configured"}</strong></div><div><span>Legacy API key</span><strong>{settings.legacyApiKeyConfigured ? "Configured" : "Not configured"}</strong></div></div></section><section className="surface-panel"><div className="panel-heading"><div><h2>MCP access</h2><p>The primary key appears only after an explicit action and hides after 30 seconds.</p></div><KeyRound size={17} className="panel-icon" /></div><div className="token-reveal"><code>{token || "••••••••••••••••"}</code><div className="row-actions"><button className="button button-primary" type="button" onClick={() => void reveal()} disabled={busy}>{busy ? "Revealing…" : "Reveal key"}</button>{token && <><button className="button button-outline" type="button" onClick={() => void navigator.clipboard.writeText(token).then(() => setMessage("Copied"), () => setMessage("Copy failed"))}>Copy</button><button className="button button-outline" type="button" onClick={() => setToken("")}>Hide</button></>}</div>{message && <span className="form-message" role="status">{message}</span>}</div><div className="security-callout"><ShieldCheck size={19} /><span>Calendar mutations request notification suppression and never send the MCP key.</span></div></section></div>;
+  return <div className="settings-grid">{device_admin && <Devices csrfToken={csrfToken} />}{device_admin && <CalendarDefaults csrfToken={csrfToken} calendars={calendars} />}<section className="surface-panel"><div className="panel-heading"><div><h2>Calendar display</h2><p>This setting syncs across browsers and connected Dayline apps. Events with unknown responses remain visible.</p></div><Settings2 size={17} className="panel-icon" /></div><form action="/settings/calendar-display" method="post"><input type="hidden" name="csrf_token" value={csrfToken} /><input type="hidden" name="hide_declined_events" value={settings.hideDeclinedEvents ? "false" : "true"} /><p>Hide declined events: <strong>{settings.hideDeclinedEvents ? "On" : "Off"}</strong></p><button className="button button-outline" type="submit">{settings.hideDeclinedEvents ? "Show declined events" : "Hide declined events"}</button></form></section><section className="surface-panel"><div className="panel-heading"><div><h2>Browser API</h2><p>The React client uses same-origin authenticated requests.</p></div><Settings2 size={17} className="panel-icon" /></div><div className="settings-list"><div><span>MCP endpoint</span><strong>{settings.mcpEndpoint ?? settings.publicURL ?? "Not configured"}</strong></div><div><span>Legacy API key</span><strong>{settings.legacyApiKeyConfigured ? "Configured" : "Not configured"}</strong></div></div></section><section className="surface-panel"><div className="panel-heading"><div><h2>MCP access</h2><p>The primary key appears only after an explicit action and hides after 30 seconds.</p></div><KeyRound size={17} className="panel-icon" /></div><div className="token-reveal"><code>{token || "••••••••••••••••"}</code><div className="row-actions"><button className="button button-primary" type="button" onClick={() => void reveal()} disabled={busy}>{busy ? "Revealing…" : "Reveal key"}</button>{token && <><button className="button button-outline" type="button" onClick={() => void navigator.clipboard.writeText(token).then(() => setMessage("Copied"), () => setMessage("Copy failed"))}>Copy</button><button className="button button-outline" type="button" onClick={() => setToken("")}>Hide</button></>}</div>{message && <span className="form-message" role="status">{message}</span>}</div><div className="security-callout"><ShieldCheck size={19} /><span>Calendar mutations request notification suppression and never send the MCP key.</span></div></section></div>;
 }
 
 function labelForCalendar(calendars: CalendarRecord[], id?: string) { return calendars.find((calendar) => calendar.id === id)?.name ?? "Unknown calendar"; }

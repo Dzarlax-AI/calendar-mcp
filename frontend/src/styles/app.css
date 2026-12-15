@@ -492,3 +492,6 @@ a { color: inherit; text-decoration: none; }
   .calendar-canvas-wrap.is-phone-week .fc .fc-timegrid-event { padding: 3px 4px 4px; }
   .calendar-canvas-wrap.is-phone-week .fc-event-location { display: none; }
 }
+
+.calendar-default-row { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; overflow-wrap: anywhere; }
+.calendar-default-row input { flex: none; width: 16px; height: 16px; }

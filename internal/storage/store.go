@@ -263,6 +263,8 @@ func migrationName(version int) string {
 		return "sync_stop_request"
 	case 29:
 		return "cached_detail_authority"
+	case 33:
+		return "calendar_visibility"
 	case 32:
 		return "native_devices"
 	case 31:
@@ -705,9 +707,26 @@ func (s *Store) SetGooglePrimaryCalendar(ctx context.Context, connectionID, prov
 	return err
 }
 
+// SetCalendarVisibility changes only the presentation default, never sync eligibility.
+func (s *Store) SetCalendarVisibility(ctx context.Context, id string, hidden bool) error {
+	result, err := s.db.ExecContext(ctx, s.query("UPDATE calendars SET hidden_by_default=? WHERE id=? AND can_read AND enabled"), hidden, id)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) ListCalendars(ctx context.Context, connectionID string) ([]Calendar, error) {
 	rows, err := s.db.QueryContext(ctx, s.query(s.timeProjection(`SELECT id, connection_id, provider_calendar_id, name, timezone,
-		can_read, can_write, supports_recurrence, discovered_at, google_primary, enabled, detail_receipt FROM calendars WHERE connection_id = ? ORDER BY name`, "discovered_at")), connectionID)
+		can_read, can_write, supports_recurrence, discovered_at, google_primary, enabled, detail_receipt, hidden_by_default,
+        EXISTS (SELECT 1 FROM connections conn WHERE conn.id=calendars.connection_id AND conn.status='connected' AND conn.provider='google') FROM calendars WHERE connection_id = ? ORDER BY name`, "discovered_at")), connectionID)
 	if err != nil {
 		return nil, fmt.Errorf("list calendars: %w", err)
 	}
@@ -716,7 +735,7 @@ func (s *Store) ListCalendars(ctx context.Context, connectionID string) ([]Calen
 	for rows.Next() {
 		var c Calendar
 		discovered := s.scanTime()
-		if err := rows.Scan(&c.ID, &c.ConnectionID, &c.ProviderCalendarID, &c.Name, &c.Timezone, &c.CanRead, &c.CanWrite, &c.SupportsRecurrence, &discovered, &c.GooglePrimary, &c.Enabled, &c.DetailReceipt); err != nil {
+		if err := rows.Scan(&c.ID, &c.ConnectionID, &c.ProviderCalendarID, &c.Name, &c.Timezone, &c.CanRead, &c.CanWrite, &c.SupportsRecurrence, &discovered, &c.GooglePrimary, &c.Enabled, &c.DetailReceipt, &c.HiddenByDefault, &c.ConnectedGoogle); err != nil {
 			return nil, err
 		}
 		c.DiscoveredAt = discovered.Time
@@ -727,7 +746,8 @@ func (s *Store) ListCalendars(ctx context.Context, connectionID string) ([]Calen
 
 func (s *Store) ListAllCalendars(ctx context.Context) ([]Calendar, error) {
 	rows, err := s.db.QueryContext(ctx, s.timeProjection(`SELECT id, connection_id, provider_calendar_id, name, timezone,
-		can_read, can_write, supports_recurrence, discovered_at, google_primary, enabled, detail_receipt FROM calendars ORDER BY name`, "discovered_at"))
+		can_read, can_write, supports_recurrence, discovered_at, google_primary, enabled, detail_receipt, hidden_by_default,
+        EXISTS (SELECT 1 FROM connections conn WHERE conn.id=calendars.connection_id AND conn.status='connected' AND conn.provider='google') FROM calendars ORDER BY name`, "discovered_at"))
 	if err != nil {
 		return nil, fmt.Errorf("list all calendars: %w", err)
 	}
@@ -736,7 +756,7 @@ func (s *Store) ListAllCalendars(ctx context.Context) ([]Calendar, error) {
 	for rows.Next() {
 		var c Calendar
 		discovered := s.scanTime()
-		if err := rows.Scan(&c.ID, &c.ConnectionID, &c.ProviderCalendarID, &c.Name, &c.Timezone, &c.CanRead, &c.CanWrite, &c.SupportsRecurrence, &discovered, &c.GooglePrimary, &c.Enabled, &c.DetailReceipt); err != nil {
+		if err := rows.Scan(&c.ID, &c.ConnectionID, &c.ProviderCalendarID, &c.Name, &c.Timezone, &c.CanRead, &c.CanWrite, &c.SupportsRecurrence, &discovered, &c.GooglePrimary, &c.Enabled, &c.DetailReceipt, &c.HiddenByDefault, &c.ConnectedGoogle); err != nil {
 			return nil, err
 		}
 		c.DiscoveredAt = discovered.Time

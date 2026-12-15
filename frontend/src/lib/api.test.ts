@@ -1,12 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
-import { createEvent, deleteEvent, getBootstrap, getEvents, navigateToApp, refreshCalendar, refreshCalendars } from "./api";
+import { setCalendarVisibility, createEvent, deleteEvent, getBootstrap, getEvents, navigateToApp, refreshCalendar, refreshCalendars } from "./api";
 
 describe("browser API client", () => {
+  it("saves one display preference with CSRF protection", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await setCalendarVisibility("csrf", "c1", true);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/ui/calendars/visibility");
+    expect(init.method).toBe("PUT");
+    expect(init.headers.get("X-CSRF-Token")).toBe("csrf");
+    expect(JSON.parse(init.body)).toEqual({ calendar_id: "c1", hidden_by_default: true });
+    vi.unstubAllGlobals();
+  });
+
   it("normalizes the flat bootstrap contract", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ csrf_token: "csrf", calendars: [{ id: "c1", name: "Personal", provider: "google", can_read: true, can_write: false, supports_recurrence: false }], connections: [], rules: [], runs: [], settings: { mcp_endpoint: "https://example.test/mcp", legacy_api_key_configured: false }, capabilities: {} }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ csrf_token: "csrf", calendars: [{ id: "c1", name: "Personal", provider: "google", hidden_by_default: true, can_read: true, can_write: false, supports_recurrence: false }], connections: [], rules: [], runs: [], settings: { mcp_endpoint: "https://example.test/mcp", legacy_api_key_configured: false }, capabilities: {} }), { status: 200, headers: { "Content-Type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
     const bootstrap = await getBootstrap();
-    expect(bootstrap.calendars[0]).toMatchObject({ id: "c1", capability: { read: true, write: false }, readOnly: true });
+    expect(bootstrap.calendars[0]).toMatchObject({ id: "c1", hiddenByDefault: true, capability: { read: true, write: false }, readOnly: true });
     expect(bootstrap.settings.mcpEndpoint).toBe("https://example.test/mcp");
     vi.unstubAllGlobals();
   });

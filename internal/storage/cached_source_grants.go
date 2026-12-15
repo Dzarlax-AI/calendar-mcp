@@ -43,16 +43,17 @@ func ordinaryCachedGrantBinding(provider, revision, receipt string) (string, str
 }
 
 type CachedCalendarCatalogEntry struct {
-	ID, Name  string
-	Available bool
-	Enabled   bool
+	InvitationEligible bool
+	ID, Name           string
+	Available          bool
+	Enabled            bool
 }
 
 // CachedCalendarCatalog keeps known IDs separate from sources eligible for
 // implicit cached reads, including while a connection is being verified.
 func (s *Store) CachedCalendarCatalog(ctx context.Context) ([]CachedCalendarCatalogEntry, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT c.id,c.name,
-		(c.can_read AND conn.status='connected'),c.enabled
+		(c.can_read AND conn.status='connected'),c.enabled,c.google_primary,c.detail_receipt,conn.provider='google'
 		FROM calendars c JOIN connections conn ON conn.id=c.connection_id`)
 	if err != nil {
 		return nil, err
@@ -61,9 +62,12 @@ func (s *Store) CachedCalendarCatalog(ctx context.Context) ([]CachedCalendarCata
 	var entries []CachedCalendarCatalogEntry
 	for rows.Next() {
 		var entry CachedCalendarCatalogEntry
-		if err := rows.Scan(&entry.ID, &entry.Name, &entry.Available, &entry.Enabled); err != nil {
+		var c Calendar
+		if err := rows.Scan(&entry.ID, &entry.Name, &entry.Available, &entry.Enabled, &c.GooglePrimary, &c.DetailReceipt, &c.ConnectedGoogle); err != nil {
 			return nil, err
 		}
+		c.ID, c.CanRead, c.Enabled = entry.ID, entry.Available, entry.Enabled
+		entry.InvitationEligible = c.InvitationEligible()
 		entries = append(entries, entry)
 	}
 	return entries, rows.Err()

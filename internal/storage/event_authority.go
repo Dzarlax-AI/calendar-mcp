@@ -210,6 +210,16 @@ func DetailReceiptRole(receipt string) string {
 	return ""
 }
 
+// InvitationEligible checks the stored Google grant independently of edit
+// permission. RespondToEvent rechecks live provider capabilities before writing.
+func (c Calendar) InvitationEligible() bool {
+	if !c.ConnectedGoogle || !c.Enabled || !c.CanRead || !c.GooglePrimary || !strings.HasPrefix(c.ID, "google:") {
+		return false
+	}
+	role := DetailReceiptRole(c.DetailReceipt)
+	return role == "owner" || role == "writer"
+}
+
 // CompleteGoogleAuthorization atomically publishes an entire already-staged
 // discovery, including an empty list. It never opens denied roles.
 func (s *Store) CompleteGoogleAuthorization(ctx context.Context, snapshot CredentialSnapshot, staged []DiscoveredDetailCalendar, now time.Time) error {

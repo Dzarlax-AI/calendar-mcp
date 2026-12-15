@@ -188,6 +188,8 @@ type uiCalendar struct {
 	CanWrite           bool   `json:"can_write"`
 	SupportsRecurrence bool   `json:"supports_recurrence"`
 	Enabled            bool   `json:"enabled"`
+	HiddenByDefault    bool   `json:"hidden_by_default"`
+	invitationEligible bool
 	googlePrimary      bool
 }
 
@@ -586,7 +588,7 @@ func (s *Server) uiControlPlane(ctx context.Context) (uiControlPlane, error) {
 		if !connected[item.ConnectionID] {
 			continue
 		}
-		result.Calendars = append(result.Calendars, uiCalendar{ID: item.ID, ConnectionID: item.ConnectionID, Provider: connectionProviders[item.ConnectionID], ConnectionName: connectionNames[item.ConnectionID], ProviderCalendarID: item.ProviderCalendarID, Name: item.Name, TimeZone: item.Timezone, CanRead: item.CanRead, CanWrite: item.CanWrite, SupportsRecurrence: item.SupportsRecurrence, Enabled: item.Enabled, googlePrimary: item.GooglePrimary && item.CanRead && item.Enabled && connectionProviders[item.ConnectionID] == "google"})
+		result.Calendars = append(result.Calendars, uiCalendar{HiddenByDefault: item.HiddenByDefault, invitationEligible: item.InvitationEligible(), ID: item.ID, ConnectionID: item.ConnectionID, Provider: connectionProviders[item.ConnectionID], ConnectionName: connectionNames[item.ConnectionID], ProviderCalendarID: item.ProviderCalendarID, Name: item.Name, TimeZone: item.Timezone, CanRead: item.CanRead, CanWrite: item.CanWrite, SupportsRecurrence: item.SupportsRecurrence, Enabled: item.Enabled, googlePrimary: item.GooglePrimary && item.CanRead && item.Enabled && connectionProviders[item.ConnectionID] == "google"})
 	}
 	for _, item := range pendingJobs {
 		result.PendingJobs = append(result.PendingJobs, uiPendingJob{ID: item.ID, RuleID: item.RuleID, Kind: item.Kind, CreatedAt: item.CreatedAt})
@@ -672,12 +674,14 @@ func (s *Server) listUIEvents(w http.ResponseWriter, r *http.Request) {
 		writeUIJSON(w, http.StatusOK, response)
 		return
 	}
+	eligible := map[string]bool{}
 	primaries := map[string]bool{}
 	if s.store != nil {
 		if control, err := s.uiControlPlane(r.Context()); err == nil {
 			for _, item := range control.Calendars {
 				if item.googlePrimary {
 					primaries[item.ID] = true
+					eligible[item.ID] = item.invitationEligible
 				}
 			}
 		}
@@ -685,7 +689,7 @@ func (s *Server) listUIEvents(w http.ResponseWriter, r *http.Request) {
 	response := uiEventsResponse{Items: []uiEvent{}, Complete: true, Sources: []uiSourceStatus{}}
 	if len(calendarIDs) == 0 {
 		page, err := s.listUIDrainedEvents(r, "", start, end)
-		response.appendPage(page, primaries)
+		response.appendPage(page, primaries, eligible)
 		if err != nil {
 			response.Complete = false
 			response.Sources = append(response.Sources, failedUISource("", "", err))
@@ -693,7 +697,7 @@ func (s *Server) listUIEvents(w http.ResponseWriter, r *http.Request) {
 	} else {
 		for _, calendarID := range calendarIDs {
 			page, err := s.listUIDrainedEvents(r, calendarID, start, end)
-			response.appendPage(page, primaries)
+			response.appendPage(page, primaries, eligible)
 			if err != nil {
 				response.Complete = false
 				response.Sources = append(response.Sources, failedUISource("", calendarID, err))
@@ -710,8 +714,10 @@ func (s *Server) listCachedUIEvents(ctx context.Context, calendarIDs []string, s
 	if err != nil {
 		return uiEventsResponse{}, err
 	}
+	eligible := map[string]bool{}
 	disabled := make(map[string]bool)
 	for _, item := range control.Calendars {
+		eligible[item.ID] = item.invitationEligible
 		if item.CanRead && !item.Enabled {
 			disabled[item.ID] = true
 		}
@@ -739,7 +745,7 @@ func (s *Server) listCachedUIEvents(ctx context.Context, calendarIDs []string, s
 		}
 		converted := toUIEvent(normalizeCachedUIEvent(event))
 		converted.SelfResponseStatus = calendar.SelfResponseStatus(event, primaries[event.CalendarID])
-		converted.CanRespond = application.CanRespond(event, primaries[event.CalendarID])
+		converted.CanRespond = application.CanRespond(event, primaries[event.CalendarID] && eligible[event.CalendarID])
 		response.Items = append(response.Items, converted)
 	}
 	seen := make(map[string]struct{}, len(sources))
@@ -1207,11 +1213,11 @@ func (s *Server) requireApplication() error {
 	return nil
 }
 
-func (response *uiEventsResponse) appendPage(page calendar.Page[calendar.EventV2], primaries map[string]bool) {
+func (response *uiEventsResponse) appendPage(page calendar.Page[calendar.EventV2], primaries, eligible map[string]bool) {
 	for _, event := range page.Items {
 		converted := toUIEvent(event)
 		converted.SelfResponseStatus = calendar.SelfResponseStatus(event, primaries[event.CalendarID])
-		converted.CanRespond = application.CanRespond(event, primaries[event.CalendarID])
+		converted.CanRespond = application.CanRespond(event, primaries[event.CalendarID] && eligible[event.CalendarID])
 		response.Items = append(response.Items, converted)
 	}
 	for _, source := range page.Sources {
