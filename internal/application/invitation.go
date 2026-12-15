@@ -113,3 +113,25 @@ func (s *Service) Invitation(ctx context.Context, catalog InvitationCatalog, in 
 	}
 	return &InvitationResult{Status: "completed", ETag: result.Event.ETag, Response: in.Response, SyncWarning: warning}, nil
 }
+
+// Only the validated invitation path opts into snapshot preservation.
+// The ordinary guard still owns the release decision for ambiguous writes.
+type invitationStore interface {
+	BeginInvitationDispatch(context.Context, string) (func(context.Context, *calendar.EventV2) error, error)
+}
+
+type invitationGuard struct {
+	store     invitationStore
+	confirmed *calendar.EventV2
+}
+
+func (g *invitationGuard) BeginWriteDispatch(ctx context.Context, ids []string) (func(context.Context) error, error) {
+	if len(ids) != 1 {
+		return nil, calendar.ErrWriteDispatchBlocked
+	}
+	finish, err := g.store.BeginInvitationDispatch(ctx, ids[0])
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context) error { return finish(ctx, g.confirmed) }, nil
+}

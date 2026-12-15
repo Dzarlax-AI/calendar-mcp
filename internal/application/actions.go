@@ -78,9 +78,28 @@ func (s *Service) RespondToEvent(ctx context.Context, request calendar.RespondTo
 	}
 	request.Ref = rawRef
 	calendar.DescribeGatewayWrite(ctx, provider, calendar.GatewayWriteScope{Kind: "respond", CalendarID: calendar.CanonicalCalendarID(provider, rawRef.CalendarID), EventID: rawRef.EventID})
-	result, err := calendar.GuardedWriteContext(ctx, s.registry.WriteGuard(), []string{calendar.CanonicalCalendarID(provider, rawRef.CalendarID)}, func(ctx context.Context) (*calendar.OperationResult, error) {
+	id := calendar.CanonicalCalendarID(provider, rawRef.CalendarID)
+	guard := s.registry.WriteGuard()
+	var invitation *invitationGuard
+	if store, ok := guard.(invitationStore); ok && provider.Name() == "google" && (request.InvitationScope == "instance" || request.InvitationScope == "series") {
+		invitation = &invitationGuard{store: store}
+		guard = invitation
+	}
+	result, err := calendar.GuardedWriteContext(ctx, guard, []string{id}, func(ctx context.Context) (*calendar.OperationResult, error) {
 		return responder.RespondToEventV2(ctx, request)
-	}, func(result *calendar.OperationResult) bool { return result != nil && result.Status == "completed" })
+	}, func(result *calendar.OperationResult) bool {
+		if result == nil || result.Status != "completed" {
+			return false
+		}
+		if invitation != nil && request.InvitationScope == "instance" && result.Event != nil {
+			e := *result.Event
+			normalizeEvent(&e, provider.Name(), id)
+			if e.ID == ensurePrefix("google", rawRef.EventID) && CanRespond(e, true) && calendar.SelfResponseStatus(e, true) == request.Response {
+				invitation.confirmed = &e
+			}
+		}
+		return true
+	})
 	if err != nil {
 		return nil, providerFailure(provider.Name(), prefixedCalendarID, err)
 	}

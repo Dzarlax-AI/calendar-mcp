@@ -53,13 +53,11 @@ func (s *Store) publishedCalendar(ctx context.Context, tx *sql.Tx, id string, no
 		return p, nil
 	}
 	p.Status = "pending"
-	if pending {
-		return p, nil
-	}
+	var inputHash string
 	var start, end, success, due, verified string
 	var epoch int64
-	err = tx.QueryRowContext(ctx, s.query(`SELECT revision,generation,window_start,window_end,succeeded_at,due_at,grant_revision,mutation_epoch,series_complete,deletions_complete,verified_series
- FROM calendar_publications WHERE calendar_id=? AND binding=?`), id, b.key).Scan(&p.Revision, &p.generation, &start, &end, &success, &due, &p.grant, &epoch, &p.seriesComplete, &p.deletionsComplete, &verified)
+	err = tx.QueryRowContext(ctx, s.query(`SELECT revision,generation,window_start,window_end,succeeded_at,due_at,grant_revision,mutation_epoch,series_complete,deletions_complete,verified_series,input_hash
+ FROM calendar_publications WHERE calendar_id=? AND binding=?`), id, b.key).Scan(&p.Revision, &p.generation, &start, &end, &success, &due, &p.grant, &epoch, &p.seriesComplete, &p.deletionsComplete, &verified, &inputHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, nil
 	}
@@ -71,6 +69,29 @@ func (s *Store) publishedCalendar(ctx context.Context, tx *sql.Tx, id string, no
 		*target, err = time.Parse(gatewayInstantLayout, *raw)
 		if err != nil {
 			return p, err
+		}
+	}
+	invitation := strings.HasPrefix(inputHash, invitationPending)
+	if pending && !invitation || epoch != b.epoch {
+		p.Revision = ""
+		return p, nil
+	}
+	if invitation {
+		ok, err := s.invitationAccess(ctx, tx, id, b, now)
+		if err != nil {
+			return p, err
+		}
+		if !ok || b.grant != p.grant || !now.Before(observed.Add(GatewayAuthorityLifetime)) {
+			p.Revision = ""
+			return p, nil
+		}
+		if pending {
+			var owns bool
+			err = tx.QueryRowContext(ctx, s.query(`SELECT COUNT(*)=1 AND MIN(mutation_id)=? FROM projection_mutation_intents WHERE calendar_id=?`), ":"+strings.TrimPrefix(inputHash, invitationPending), id).Scan(&owns)
+			if err != nil || !owns {
+				p.Revision = ""
+				return p, err
+			}
 		}
 	}
 	if err = json.Unmarshal([]byte(verified), &p.verified); err != nil {
@@ -104,12 +125,7 @@ func (s *Store) publishedCalendar(ctx context.Context, tx *sql.Tx, id string, no
 		}
 		p.changes[key] = e
 	}
-	if epoch != b.epoch {
-		p.Revision = ""
-		p.Status = "pending"
-		return p, rows.Err()
-	}
-	if len(p.changes) > 0 {
+	if invitation || len(p.changes) > 0 {
 		p.Revision = digestPublication([]any{p.Revision, p.changes})
 		p.Status = "pending"
 		p.Stale = true

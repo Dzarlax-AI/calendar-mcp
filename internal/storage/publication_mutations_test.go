@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"testing"
@@ -42,46 +43,7 @@ func TestSharedPublicationMutationsSQLite(t *testing.T) {
 	exercisePublicationMutations(t, openSQLiteForMigration(t, 30))
 }
 func exercisePublicationMutations(t *testing.T, db *Store) {
-	ctx := t.Context()
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	must(db.Migrate(ctx))
-	must(db.ConfigurePublications("shared", true))
-	cipher, err := credentials.NewCipher(base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
-	must(err)
-	db.SetArtifactCipher(cipher)
-	now := time.Now().UTC().Truncate(time.Second)
-	const account = "series"
-	id := calendar.AccountCalendarID("google", account, "demo")
-	must(db.CreateConnection(ctx, Connection{ID: account, Provider: "google", Status: "connected", EncryptedCredentials: []byte("fixture"), CredentialVersion: 1, ScopesJSON: "[]", CreatedAt: now, UpdatedAt: now}))
-	receipt := seedOrdinaryGoogleReceipt(t, db, account, id, "demo", now, false)
-	lease, err := db.ClaimGatewayAuthorityCheck(ctx, account, now, time.Minute)
-	must(err)
-	proof := GatewayCalendarProof{Metadata: calendar.Calendar{ID: id, Provider: "google", Timezone: "UTC"}, Capabilities: calendar.CalendarCapabilities{CalendarID: id, Provider: "google"}, Class: GatewayPrivateAccess, GoogleRole: "owner", DetailReceipt: receipt}
-	must(db.PublishGatewayAuthority(ctx, lease, []GatewayCalendarProof{proof}, now))
-	w := SyncWindow{Start: now.Add(-time.Hour), End: now.Add(4 * time.Hour)}
-	must(db.EnsureCalendarSyncStates(ctx, now, w))
-	st, err := db.ClaimDueCalendarSync(ctx, "test", now, now.Add(time.Minute))
-	must(err)
-	due := now.Add(time.Minute)
-	e := cachedTimedEvent("child", now.Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339))
-	e.CalendarID = id
-	e.Provider = "google"
-	e.RecurringEventID = "parent"
-	e.InstanceKind = "occurrence"
-	e.Visibility = "public"
-	other := e
-	other.ID = "other"
-	other.RecurringEventID = ""
-	other.InstanceKind = ""
-	must(db.ApplyEventSyncPage(ctx, *st, EventSyncBatch{Upserts: []CachedEventUpsert{{Event: e}, {Event: other}}, NextSyncAt: &due}, true, now))
-	in, err := db.PreparePublication(ctx, id)
-	must(err)
-	must(db.PublishCalendar(ctx, in, now))
+	ctx, now, id, w, e, other, must := mutationFixture(t, db, false)
 	must(db.ConfigurePublications("shadow", true))
 	ticket, err := db.CaptureGatewayPublication(ctx, id, now)
 	must(err)
@@ -161,4 +123,146 @@ func exercisePublicationMutations(t *testing.T, db *Store) {
 	e.RecurringEventID = ""
 	refresh(now.Add(20 * time.Second))
 	count(0)
+}
+
+func mutationFixture(t *testing.T, db *Store, primary bool) (context.Context, time.Time, string, SyncWindow, calendar.EventV2, calendar.EventV2, func(error)) {
+	t.Helper()
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(db.Migrate(ctx))
+	must(db.ConfigurePublications("shared", true))
+	cipher, err := credentials.NewCipher(base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
+	must(err)
+	db.SetArtifactCipher(cipher)
+	now := time.Now().UTC().Truncate(time.Second)
+	const account = "series"
+	id := calendar.AccountCalendarID("google", account, "demo")
+	must(db.CreateConnection(ctx, Connection{ID: account, Provider: "google", Status: "connected", EncryptedCredentials: []byte("fixture"), CredentialVersion: 1, ScopesJSON: "[]", CreatedAt: now, UpdatedAt: now}))
+	receipt := seedOrdinaryGoogleReceipt(t, db, account, id, "demo", now, primary)
+	lease, err := db.ClaimGatewayAuthorityCheck(ctx, account, now, time.Minute)
+	must(err)
+	proof := GatewayCalendarProof{Metadata: calendar.Calendar{ID: id, Provider: "google", Timezone: "UTC"}, Capabilities: calendar.CalendarCapabilities{CalendarID: id, Provider: "google"}, Class: GatewayPrivateAccess, GoogleRole: "owner", DetailReceipt: receipt}
+	must(db.PublishGatewayAuthority(ctx, lease, []GatewayCalendarProof{proof}, now))
+	w := SyncWindow{Start: now.Add(-time.Hour), End: now.Add(4 * time.Hour)}
+	must(db.EnsureCalendarSyncStates(ctx, now, w))
+	st, err := db.ClaimDueCalendarSync(ctx, "test", now, now.Add(time.Minute))
+	must(err)
+	due := now.Add(time.Minute)
+	e := cachedTimedEvent("child", now.Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339))
+	e.CalendarID = id
+	e.Provider = "google"
+	e.RecurringEventID = "parent"
+	e.InstanceKind = "occurrence"
+	e.Visibility = "public"
+	e.Status = "confirmed"
+	e.ETag = "v1"
+	e.Attendees = []calendar.AttendeeV2{{PersonV2: calendar.PersonV2{Self: true}, Status: "needsAction"}}
+	other := e
+	other.ID = "other"
+	other.RecurringEventID = ""
+	other.InstanceKind = ""
+	must(db.ApplyEventSyncPage(ctx, *st, EventSyncBatch{Upserts: []CachedEventUpsert{{Event: e}, {Event: other}}, NextSyncAt: &due}, true, now))
+	in, err := db.PreparePublication(ctx, id)
+	must(err)
+	must(db.PublishCalendar(ctx, in, now))
+	return ctx, now, id, w, e, other, must
+}
+func TestInvitationSnapshotSQLite(t *testing.T) {
+	exerciseInvitationSnapshot(t, openSQLiteForMigration(t, 30))
+}
+func exerciseInvitationSnapshot(t *testing.T, db *Store) {
+	ctx, now, id, w, e, other, must := mutationFixture(t, db, true)
+	query := GatewayEventQuery{CalendarIDs: []string{id}, Window: w, CivilStart: now.Format(calendar.DateLayout), CivilEnd: now.Add(24 * time.Hour).Format(calendar.DateLayout)}
+	check := func(at time.Time, count int, stale bool, status string) {
+		t.Helper()
+		events, sources, err := db.listPublications(ctx, query.CalendarIDs, w.Start, w.End, "", at)
+		must(err)
+		gw, err := db.ReadGatewayEvents(ctx, query, at, false)
+		must(err)
+		if len(events) != count || len(gw.Items) != count || len(sources) != 1 || sources[0].Stale != stale || stale && !gw.Incomplete {
+			t.Fatalf("native=%d gateway=%d stale=%v incomplete=%v", len(events), len(gw.Items), sources[0].Stale, gw.Incomplete)
+		}
+		if count == 0 {
+			return
+		}
+		seen := map[string]string{}
+		for _, item := range events {
+			seen[item.ID] = calendar.SelfResponseStatus(item, true)
+		}
+		if seen["google:child"] != status || seen["google:other"] != "needsAction" {
+			t.Fatal(seen)
+		}
+	}
+	check(now, 2, false, "needsAction")
+	finish, err := db.BeginInvitationDispatch(ctx, id)
+	must(err)
+	check(now, 2, true, "needsAction")
+	if _, err := db.BeginWriteDispatch(ctx, []string{id}); err == nil {
+		t.Fatal("concurrent writer admitted")
+	}
+	old := e
+	e.Attendees = append([]calendar.AttendeeV2(nil), e.Attendees...)
+	e.ETag = "v2"
+	e.Attendees[0].Status = "declined"
+	must(finish(ctx, &e))
+	check(now, 2, true, "declined")
+	check(now.Add(GatewayAuthorityLifetime+time.Second), 0, true, "")
+	// A series response or a proven pre-dispatch failure has no instance to insert.
+	finish, err = db.BeginInvitationDispatch(ctx, id)
+	must(err)
+	must(finish(ctx, nil))
+	check(now, 2, true, "declined")
+	refresh := func(at time.Time, event calendar.EventV2) {
+		t.Helper()
+		st, err := db.ClaimDueCalendarSync(ctx, "next", at, at.Add(time.Minute))
+		must(err)
+		if st == nil {
+			t.Fatal("expected pending sync")
+		}
+		next := at.Add(time.Minute)
+		must(db.ApplyEventSyncPage(ctx, *st, EventSyncBatch{FullSync: true, Upserts: []CachedEventUpsert{{Event: event}, {Event: other}}, NextSyncAt: &next}, true, at))
+		in, err := db.PreparePublication(ctx, id)
+		must(err)
+		must(db.PublishCalendar(ctx, in, at))
+	}
+	at := now.Add(10 * time.Second)
+	refresh(at, old)
+	check(at, 2, true, "declined")
+	at = at.Add(2 * time.Minute)
+	refresh(at, e)
+	check(at, 2, false, "declined")
+	release, err := db.BeginWriteDispatch(ctx, []string{id})
+	must(err)
+	check(at, 0, true, "")
+	must(release(ctx))
+	finish, err = db.BeginInvitationDispatch(ctx, id)
+	must(err)
+	must(finish(ctx, nil))
+	check(at, 0, true, "")
+
+}
+
+func TestInvitationAccessRevokedDuringResponse(t *testing.T) {
+	db := openSQLiteForMigration(t, 30)
+	ctx, now, id, w, e, _, must := mutationFixture(t, db, true)
+	finish, err := db.BeginInvitationDispatch(ctx, id)
+	must(err)
+	_, err = db.db.ExecContext(ctx, db.query("DELETE FROM gateway_calendar_grants WHERE calendar_id=?"), id)
+	must(err)
+	hidden := func() {
+		t.Helper()
+		events, sources, err := db.listPublications(ctx, []string{id}, w.Start, w.End, "", now)
+		must(err)
+		if len(events) != 0 || len(sources) != 1 || !sources[0].Stale {
+			t.Fatal("revoked snapshot exposed")
+		}
+	}
+	hidden()
+	must(finish(ctx, &e))
+	hidden()
 }

@@ -31,6 +31,7 @@ type ExclusiveDispatchRequest struct {
 	CalendarIDs                               []string
 	Now                                       time.Time
 	gatewayWrite                              *calendar.GatewayWriteScope
+	invitation                                bool
 }
 
 // BeginExclusiveDispatch atomically reserves one exact target key and fences
@@ -90,6 +91,11 @@ func (s *Store) BeginExclusiveDispatch(ctx context.Context, in ExclusiveDispatch
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, s.query(`INSERT INTO exclusive_dispatch_guard_members(operation_id,calendar_id) VALUES(?,?)`), in.OperationID, id); err != nil {
+			return err
+		}
+	}
+	if in.invitation {
+		if err := s.advanceInvitationSnapshot(ctx, tx, ids[0], in.OperationID, in.Now, false, nil); err != nil {
 			return err
 		}
 	}
