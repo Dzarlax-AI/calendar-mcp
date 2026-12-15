@@ -305,11 +305,12 @@ type SearchEventsRequestV2 struct {
 }
 
 type RespondToEventRequestV2 struct {
-	Ref           EventRef           `json:"ref"`
-	Response      string             `json:"response"`
-	Comment       string             `json:"comment,omitempty"`
-	ExpectedETag  string             `json:"expected_etag,omitempty"`
-	Notifications NotificationPolicy `json:"notification_policy,omitempty"`
+	InvitationScope string             `json:"-"`
+	Ref             EventRef           `json:"ref"`
+	Response        string             `json:"response"`
+	Comment         string             `json:"comment,omitempty"`
+	ExpectedETag    string             `json:"expected_etag,omitempty"`
+	Notifications   NotificationPolicy `json:"notification_policy,omitempty"`
 }
 
 type MoveEventRequestV2 struct {

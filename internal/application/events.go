@@ -336,6 +336,10 @@ func (s *Service) resolveEventRef(ctx context.Context, ref calendar.EventRef) (c
 }
 
 func (s *Service) validateNotifications(ctx context.Context, provider calendar.Provider, rawCalendarID, prefixedCalendarID string, policy *calendar.NotificationPolicy) error {
+	return s.validateNotificationAccess(ctx, provider, rawCalendarID, prefixedCalendarID, policy, false)
+}
+
+func (s *Service) validateNotificationAccess(ctx context.Context, provider calendar.Provider, rawCalendarID, prefixedCalendarID string, policy *calendar.NotificationPolicy, requireResponse bool) error {
 	if *policy == "" {
 		*policy = calendar.NotificationsNone
 	}
@@ -346,6 +350,9 @@ func (s *Service) validateNotifications(ctx context.Context, provider calendar.P
 	capabilities, err := capabilityProvider.Capabilities(ctx, rawCalendarID)
 	if err != nil {
 		return providerFailure(provider.Name(), prefixedCalendarID, err)
+	}
+	if requireResponse && !capabilities.Operations.Respond {
+		return calendar.NewAPIError(calendar.ErrorPermissionDenied, "invitation response unavailable")
 	}
 	if !capabilities.SupportsNotifications(*policy) {
 		return unsupported(provider.Name(), prefixedCalendarID, fmt.Sprintf("notification policy %q is not supported", *policy))

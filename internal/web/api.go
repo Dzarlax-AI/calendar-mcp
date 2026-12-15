@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"calendar-mcp/internal/application"
 	"calendar-mcp/internal/calendar"
 	"calendar-mcp/internal/storage"
 	"calendar-mcp/internal/syncengine"
@@ -43,6 +44,7 @@ type uiError struct {
 const uiErrorOriginApplication = "application"
 
 type uiEvent struct {
+	CanRespond         bool                     `json:"can_respond,omitempty"`
 	ID                 string                   `json:"id"`
 	CalendarID         string                   `json:"calendar_id"`
 	Provider           string                   `json:"provider"`
@@ -737,6 +739,7 @@ func (s *Server) listCachedUIEvents(ctx context.Context, calendarIDs []string, s
 		}
 		converted := toUIEvent(normalizeCachedUIEvent(event))
 		converted.SelfResponseStatus = calendar.SelfResponseStatus(event, primaries[event.CalendarID])
+		converted.CanRespond = application.CanRespond(event, primaries[event.CalendarID])
 		response.Items = append(response.Items, converted)
 	}
 	seen := make(map[string]struct{}, len(sources))
@@ -873,6 +876,24 @@ func (s *Server) createUIEvent(w http.ResponseWriter, r *http.Request) {
 	response := toUIEvent(*event)
 	response.Warnings = warnings
 	writeUIJSON(w, http.StatusCreated, response)
+}
+
+func (s *Server) respondUI(w http.ResponseWriter, r *http.Request) {
+	if err := s.requireApplication(); err != nil {
+		writeUIAPIError(w, err)
+		return
+	}
+	var in application.InvitationRequest
+	if err := decodeUIJSON(r, &in); err != nil {
+		writeUIAPIError(w, err)
+		return
+	}
+	result, err := s.app.Invitation(r.Context(), s.store, in)
+	if err != nil {
+		writeUIAPIError(w, err)
+		return
+	}
+	writeUIJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) updateUIEvent(w http.ResponseWriter, r *http.Request) {
@@ -1190,6 +1211,7 @@ func (response *uiEventsResponse) appendPage(page calendar.Page[calendar.EventV2
 	for _, event := range page.Items {
 		converted := toUIEvent(event)
 		converted.SelfResponseStatus = calendar.SelfResponseStatus(event, primaries[event.CalendarID])
+		converted.CanRespond = application.CanRespond(event, primaries[event.CalendarID])
 		response.Items = append(response.Items, converted)
 	}
 	for _, source := range page.Sources {

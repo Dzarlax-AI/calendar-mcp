@@ -1127,3 +1127,13 @@ func TestSharedWebCalendar(t *testing.T) {
 		t.Fatal("provider called")
 	}
 }
+
+func TestInvitationRequiresCSRF(t *testing.T) {
+	handler := newUIAPIHandler(t, Config{TrustForwardAuth: true}, uiProvider())
+	req := newUIJSONRequest(t, http.MethodPost, "https://calendar.example/api/ui/events/respond", "{}", "")
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	if rr.Code != http.StatusForbidden {
+		t.Fatal(rr.Code)
+	}
+}

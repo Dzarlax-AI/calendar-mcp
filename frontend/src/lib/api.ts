@@ -169,6 +169,30 @@ export function createEvent(csrfToken: string, payload: EventCreateRequest): Pro
   return request<RawEvent>("/events", { method: "POST", headers: csrfHeaders(csrfToken), body: JSON.stringify(payload) }).then(normalizeEvent);
 }
 
+export type Answer = "accepted" | "tentative" | "declined";
+export type InvitationChoice = { response: Answer; series: boolean; masterTag?: string };
+
+export async function respondToInvitation(csrf: string, event: EventRecord, choice: InvitationChoice) {
+  if (!event.canRespond || !event.etag || (choice.series && !event.recurrence?.masterId)) {
+    throw new Error("Invitation unavailable");
+  }
+  const prepare = choice.series && !choice.masterTag;
+  const result = await request<{ status: string; etag?: string; response?: string; sync_warning?: boolean }>("/events/respond", {
+    method: "POST", headers: csrfHeaders(csrf),
+    body: JSON.stringify({
+      calendar_id: event.calendarId, event_id: event.id, response: choice.response,
+      scope: choice.series ? "series" : "instance", prepare,
+      series_id: choice.series ? event.recurrence?.masterId : undefined,
+      expected_etag: choice.masterTag ?? event.etag,
+    }),
+  });
+  if (prepare ? result.status !== "prepared" || !result.etag :
+      result.status !== "completed" || result.response !== choice.response) {
+    throw new Error("Check the invitation before trying again");
+  }
+  return result;
+}
+
 export function updateEvent(csrfToken: string, calendarId: string, eventId: string, payload: EventUpdateRequest): Promise<EventRecord> {
   const params = new URLSearchParams({ calendar_id: calendarId, event_id: eventId });
   return request<RawOperationResult>(`/event?${params.toString()}`, {
@@ -195,7 +219,7 @@ type RawCalendar = { id: string; name: string; provider?: string; connection_nam
 type RawBootstrap = Omit<Bootstrap, "calendars" | "connections" | "settings" | "rules" | "runs"> & { calendars: RawCalendar[]; capabilities?: Record<string, RawCalendarCapabilities>; connections: Array<{ id: string; provider: string; display_name?: string; label?: string; status: string; connect_url?: string; can_reconnect?: boolean; email?: string }>; rules: RawRule[]; runs: RawRun[]; settings: Bootstrap["settings"] & { mcp_endpoint?: string; legacy_api_key_configured?: boolean; hide_declined_events?: boolean } };
 type RawRule = { id: string; source_calendar_id?: string; target_calendar_id?: string; state?: string; control_status?: string; sync_mode?: string; notification_policy?: string; next_run_at?: string; created_at?: string; updated_at?: string };
 type RawRun = { id: string; rule_id?: string; job_id?: string; stop_requested?: boolean; trigger?: string; outcome?: string; started_at?: string; finished_at?: string; error_summary?: string; error_code?: string; created_count?: number; updated_count?: number; deleted_count?: number };
-type RawEvent = Omit<EventRecord, "start" | "end" | "recurrence" | "calendarId" | "timezone" | "source" | "descriptionFormat" | "htmlLink"> & { calendar_id: string; provider?: string; self_response_status?: unknown; description_format?: string; html_link?: string; start: EventTime; end: EventTime; original_start?: EventTime; recurring_event_id?: string; instance_kind?: string; recurrence?: string[]; read_only?: boolean; warnings?: unknown };
+type RawEvent = Omit<EventRecord, "start" | "end" | "recurrence" | "calendarId" | "timezone" | "source" | "descriptionFormat" | "htmlLink"> & { calendar_id: string; provider?: string; can_respond?: boolean; self_response_status?: unknown; description_format?: string; html_link?: string; start: EventTime; end: EventTime; original_start?: EventTime; recurring_event_id?: string; instance_kind?: string; recurrence?: string[]; read_only?: boolean; warnings?: unknown };
 type RawEventListResponse = { items: RawEvent[]; sources?: RawEventSourceStatus[]; complete: boolean };
 type RawEventSourceStatus = { revision?: unknown; valid_until?: unknown; provider?: string; calendar_id?: string; complete: boolean; error?: unknown; status?: string; last_success_at?: string | null; next_sync_at?: unknown; stale?: boolean; error_code?: unknown };
 type RawOperationResult = RawEvent & { event?: RawEvent; related_events?: RawEvent[]; warnings?: unknown };
@@ -234,7 +258,7 @@ function normalizeEvent(raw: RawEvent | RawOperationResult): EventRecord {
   const end = eventTimeValue(raw.end);
   const descriptionFormat = raw.description_format === "html" || (raw.description_format === undefined && raw.provider === "google") ? "html" : "text";
   const selfResponseStatus = raw.self_response_status === "accepted" || raw.self_response_status === "declined" || raw.self_response_status === "tentative" || raw.self_response_status === "needsAction" ? raw.self_response_status : undefined;
-  return { selfResponseStatus, status: raw.status, transparency: raw.transparency, id: raw.id, calendarId: raw.calendar_id, title: raw.title ?? "", description: raw.description, descriptionFormat, location: raw.location, start: start.value, end: end.value, allDay: start.allDay, timezone: start.timezone, etag: raw.etag, htmlLink: raw.html_link, conference: raw.conference, readOnly: raw.read_only, source: raw.provider, originalStart: raw.original_start, warnings: safeWarnings(raw.warnings), recurrence: { isRecurring: Boolean(raw.recurring_event_id || (raw.recurrence?.length ?? 0) > 0), masterId: raw.recurring_event_id, occurrenceStart: raw.original_start?.date_time ?? raw.original_start?.date, scopes: raw.recurring_event_id ? ["single", "following", "series"] : undefined } };
+  return { canRespond: raw.can_respond === true, selfResponseStatus, status: raw.status, transparency: raw.transparency, id: raw.id, calendarId: raw.calendar_id, title: raw.title ?? "", description: raw.description, descriptionFormat, location: raw.location, start: start.value, end: end.value, allDay: start.allDay, timezone: start.timezone, etag: raw.etag, htmlLink: raw.html_link, conference: raw.conference, readOnly: raw.read_only, source: raw.provider, originalStart: raw.original_start, warnings: safeWarnings(raw.warnings), recurrence: { isRecurring: Boolean(raw.recurring_event_id || (raw.recurrence?.length ?? 0) > 0), masterId: raw.recurring_event_id, occurrenceStart: raw.original_start?.date_time ?? raw.original_start?.date, scopes: raw.recurring_event_id ? ["single", "following", "series"] : undefined } };
 }
 
 function safeWarnings(value: unknown): string[] | undefined {

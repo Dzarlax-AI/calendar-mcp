@@ -161,6 +161,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/ui/events", noStore(s.uiProtected(http.HandlerFunc(s.listUIEvents))))
 	mux.Handle("GET /api/ui/event", noStore(s.uiProtected(http.HandlerFunc(s.getUIEvent))))
 	mux.Handle("POST /api/ui/calendars/{id}/refresh", noStore(s.uiProtected(s.jsonMutating(http.HandlerFunc(s.refreshUICalendar)))))
+	mux.Handle("POST /api/ui/events/respond", noStore(s.uiProtected(s.jsonMutating(http.HandlerFunc(s.respondUI)))))
 	mux.Handle("POST /api/ui/events", noStore(s.uiProtected(s.jsonMutating(http.HandlerFunc(s.createUIEvent)))))
 	mux.Handle("PATCH /api/ui/event", noStore(s.uiProtected(s.jsonMutating(http.HandlerFunc(s.updateUIEvent)))))
 	mux.Handle("DELETE /api/ui/event", noStore(s.uiProtected(s.jsonMutating(http.HandlerFunc(s.deleteUIEvent)))))
