@@ -47,10 +47,23 @@ func (p *inviteProvider) RespondToEventV2(ctx context.Context, r calendar.Respon
 	e.ETag = "v2"
 	return &calendar.OperationResult{Status: "completed", Event: e}, nil
 }
+
+type snapshotGuard struct{ events []*calendar.EventV2 }
+
+func (g *snapshotGuard) BeginWriteDispatch(context.Context, []string) (func(context.Context) error, error) {
+	return nil, calendar.ErrWriteDispatchBlocked
+}
+func (g *snapshotGuard) BeginInvitationDispatch(_ context.Context, id string) (func(context.Context, *calendar.EventV2) error, error) {
+	if id != "google:cal" {
+		return nil, calendar.ErrWriteDispatchBlocked
+	}
+	return func(_ context.Context, event *calendar.EventV2) error { g.events = append(g.events, event); return nil }, nil
+}
 func TestInvitationTargets(t *testing.T) {
 	p := &inviteProvider{stubV2Provider: stubV2Provider{name: "google", capabilities: calendar.CalendarCapabilities{Operations: calendar.OperationCapabilities{Respond: true}, NotificationPolicies: []calendar.NotificationPolicy{calendar.NotificationsNone}}}}
 	model := &stubEventReadModel{}
-	svc := New(calendar.NewRegistry([]calendar.Provider{p}), WithEventReadModel(model))
+	guard := &snapshotGuard{}
+	svc := New(calendar.NewRegistry([]calendar.Provider{p}, calendar.RegistryOptions{WriteGuard: guard}), WithEventReadModel(model))
 	ctx := context.Background()
 	input := InvitationRequest{CalendarID: "google:cal", EventID: "google:date", Response: "tentative", Scope: "instance", ExpectedETag: "date-v1"}
 	send := func(in InvitationRequest) *InvitationResult {
@@ -96,7 +109,22 @@ func TestInvitationTargets(t *testing.T) {
 	if r := send(input); r.Response != "declined" {
 		t.Fatal(r)
 	}
-	if len(model.scheduled) != 2 || len(p.writes) != 2 || p.writes[0].Ref.EventID != "date" || p.writes[1].Ref.EventID != "parent" || p.writes[1].ExpectedETag != "parent-v1" || p.writes[1].Notifications != calendar.NotificationsNone {
+	if len(guard.events) != 2 || guard.events[0] == nil || guard.events[0].ID != "google:date" || guard.events[1] != nil {
+		t.Fatal("expected only the occurrence overlay")
+	}
+	input.Scope = "instance"
+	input.SeriesID = ""
+	input.EventID = "google:single"
+	input.ExpectedETag = "single-v1"
+	for _, response := range []string{"accepted", "tentative", "declined"} {
+		input.Response = response
+		send(input)
+		last := guard.events[len(guard.events)-1]
+		if last == nil || calendar.SelfResponseStatus(*last, true) != response {
+			t.Fatal(response)
+		}
+	}
+	if len(model.scheduled) != 5 || len(p.writes) != 5 || p.writes[0].Ref.EventID != "date" || p.writes[1].Ref.EventID != "parent" || p.writes[1].ExpectedETag != "parent-v1" || p.writes[1].Notifications != calendar.NotificationsNone {
 		t.Fatal("wrong dispatch")
 	}
 }
