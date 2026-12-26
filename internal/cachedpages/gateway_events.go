@@ -248,6 +248,9 @@ func (s *Service) gatewayRead(ctx context.Context, query *gatewayQuery) (storage
 	if err != nil {
 		return empty, [32]byte{}, now, err
 	}
+	if query.Tool == "get_events" || query.Tool == "search_events" && !query.Storage.ShowDeleted {
+		s.hideDeclined(ctx, query.Storage, &read, now)
+	}
 	if query.Tool == "search_events" {
 		read.Items = slices.DeleteFunc(read.Items, func(item storage.GatewayReadItem) bool {
 			if item.Oversized {

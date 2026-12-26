@@ -425,6 +425,7 @@ type GatewayCalendarGrant struct {
 	DetailReceipt      string
 	VerifiedUntil      time.Time
 	HardVerifiedUntil  time.Time
+	GooglePrimary      bool // the connected account's own calendar
 }
 
 // GatewayCalendarInventory returns an all-or-nothing public calendar snapshot.
@@ -529,7 +530,7 @@ func (s *Store) gatewayCalendarGrants(ctx context.Context, db interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }, now time.Time, id string) ([]GatewayCalendarGrant, error) {
 	query := `SELECT g.metadata_json,g.capabilities_json,g.access_class,g.grant_revision,
-	c.authorization_revision,g.detail_receipt,(` + gatewaySourceDeadline + `),g.verified_until_ms
+	c.authorization_revision,g.detail_receipt,(` + gatewaySourceDeadline + `),g.verified_until_ms,(c.provider='google' AND cal.google_primary)
 	FROM gateway_calendar_grants g
 	JOIN calendars cal ON cal.id=g.calendar_id AND cal.connection_id=g.connection_id
 	JOIN connections c ON c.id=g.connection_id
@@ -555,7 +556,7 @@ func (s *Store) gatewayCalendarGrants(ctx context.Context, db interface {
 		var grant GatewayCalendarGrant
 		var metadata, capabilities string
 		var until, hardUntil int64
-		err := rows.Scan(&metadata, &capabilities, &grant.Class, &grant.Revision, &grant.ConnectionRevision, &grant.DetailReceipt, &until, &hardUntil)
+		err := rows.Scan(&metadata, &capabilities, &grant.Class, &grant.Revision, &grant.ConnectionRevision, &grant.DetailReceipt, &until, &hardUntil, &grant.GooglePrimary)
 		if err != nil {
 			return nil, err
 		}
