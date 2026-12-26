@@ -305,6 +305,8 @@ Connect to `/mcp` using Streamable HTTP and the Calendar API key. The trailing-s
 
 `get_events` requires RFC3339 `start` and `end`. Omit `calendar_ids` to use the enabled and readable platform selection with the existing fan-out exclusions, or pass up to 16 unique canonical IDs. `page_size` defaults to 25 and caps each page at 50 before enforcing the 16 KiB SDK result budget. Continue with the same arguments and the opaque `next_page_token`. Timed events sort first by start, followed by all-day events by date. The date filter uses the requested offsets for all-day boundaries and requires a nonempty civil-date range. Source coverage requires the sync window to span both the timed interval and those complete civil days in the source timezone. The cache can change between pages.
 
+`get_events` and `search_events` leave out deleted events, invitations the connected account declined, and the copies a sync rule made of those invitations. A response counts only on the account's Google primary calendar, as for `self_response_status` above; unknown responses stay visible. `search_events` with `show_deleted: true` returns declined events too, and `get_event` still reads one by ID.
+
 The response describes coverage and freshness per source. Fan-out omits sources with expired grants and marks the response incomplete. A terminal page is complete only when every selected range is covered and the traversal has no known omissions.
 
 ### Shared publications (opt-in, schema 31)

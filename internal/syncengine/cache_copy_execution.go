@@ -104,7 +104,7 @@ func (e *Engine) runCachedBatch(ctx context.Context, rule storage.Rule, batch ca
 }
 
 func cacheExecutionEventID(identity string) string {
-	return newMappingID("cache-instance", identity, "")
+	return calendarprojection.CopyMarker(identity)
 }
 
 type CacheCopyExecutionSource interface {

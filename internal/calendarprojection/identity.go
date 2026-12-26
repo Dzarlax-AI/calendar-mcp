@@ -4,6 +4,8 @@ package calendarprojection
 
 import (
 	"calendar-mcp/internal/calendar"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -43,4 +45,12 @@ func Identity(sourceCalendarID string, event calendar.EventV2) (string, error) {
 		canonical = "instant:" + instant.UTC().Format(time.RFC3339Nano)
 	}
 	return mappingKey(sourceCalendarID, mappingKey("series:"+event.RecurringEventID, canonical)), nil
+}
+
+// CopyMarker is the calendar_source_event property the sync engine puts on the
+// copy of the source object with this identity. Existing copies carry it, so
+// the format must not change.
+func CopyMarker(identity string) string {
+	sum := sha256.Sum256([]byte(mappingKey("cache-instance\x00"+identity, "")))
+	return hex.EncodeToString(sum[:])
 }

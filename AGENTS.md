@@ -36,6 +36,7 @@ Go version: 1.27.3 (from go.mod)
 - `/mcp` and `/mcp/` expose one catalog of 12 typed tools. The six reads use local publications and authorization. Writes retain notification, preview, ETag, scope, and write receipt behavior.
 - MCP requires platform storage/cipher, the event read model and a primary API key. Workers with the event read model enabled refresh grants and publications. Explicit REST-only and native deployments retain their own contracts.
 - Preserve wire schemas and bound event pages to 16 KiB including both SDK result copies. Preserve complete and partial coverage semantics, pagination bindings, and provider-free reads.
+- `get_events` and `search_events` hide declined invitations and their sync copies (`internal/cachedpages/declined.go`). A copy is matched to its source by `calendarprojection.CopyMarker`; copies in live calendars carry that value, so its format must not change.
 - Standalone and retired catalog paths are unavailable for MCP. The `calendar_mcp_legacy_fixture` tag enables historical synthetic harnesses only. Gateway ACLs and routes require separate verification.
 
 Calendar IDs are prefixed: `google:primary`, `microsoft:<id>`, `apple:<path>` (canonical multi-account IDs also remain supported).
