@@ -1,6 +1,9 @@
 package calendar
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 type ErrorCode string
 
@@ -42,3 +45,10 @@ func NewAPIError(code ErrorCode, message string) *APIError {
 
 // MutationOutcomeUnknownMessage contains no provider data and explicitly discourages retry.
 const MutationOutcomeUnknownMessage = "The calendar operation may have completed. Check the calendar before trying again."
+
+// ErrSingleScopeOnSeries and ErrSingleScopeUnknownTarget refuse single-scope
+// mutations that could reach a whole recurring series.
+var (
+	ErrSingleScopeOnSeries      = errors.New(`scope "single" cannot target a recurring series; use the occurrence's own event ID, or scope "series" to affect the whole series`)
+	ErrSingleScopeUnknownTarget = errors.New(`scope "single" was refused because the provider did not confirm that the event is not a recurring series; use the occurrence's own event ID, or scope "series" to affect the whole series`)
+)

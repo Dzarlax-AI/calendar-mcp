@@ -225,7 +225,7 @@ func registerToolsV2(s *server.MCPServer, app *application.Service, names map[st
 		return v2Result(event), nil
 	})
 
-	updateTool := mcp.NewToolWithRawSchema(names[toolUpdateEvent], "Update a series, one occurrence, or this-and-following using a presence-aware patch.", updateEventV2Schema)
+	updateTool := mcp.NewToolWithRawSchema(names[toolUpdateEvent], "Update a series, one occurrence, or this-and-following using a presence-aware patch. For one occurrence pass scope=single with that occurrence's own event ID; scope=single with a recurring series ID is rejected.", updateEventV2Schema)
 	s.AddTool(updateTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		var args updateEventV2Args
 		if err := req.BindArguments(&args); err != nil {
@@ -247,7 +247,7 @@ func registerToolsV2(s *server.MCPServer, app *application.Service, names map[st
 	})
 
 	s.AddTool(mcp.NewTool(names[toolDeleteEvent],
-		mcp.WithDescription("Delete a series, one occurrence, or this-and-following with explicit notification policy."),
+		mcp.WithDescription("Delete a series, one occurrence, or this-and-following with explicit notification policy. For one occurrence pass scope=single with that occurrence's own event ID; scope=single with a recurring series ID is rejected."),
 		mcp.WithInputSchema[deleteEventV2Args](),
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		var args deleteEventV2Args

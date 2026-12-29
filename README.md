@@ -378,6 +378,8 @@ Example arguments for `create_event` on an isolated test calendar (a write opera
 }
 ```
 
+`scope: "single"` acts on one event, so `event_id` must be a standalone event or the occurrence's own ID (from an expanded `get_events` or `get_event_instances`). With the ID of a recurring series it is refused with `invalid_argument` before any write; use `scope: "series"` to change or delete the whole series. For Google and Microsoft the server reads the event first and also refuses when its type cannot be determined. Unless `expected_etag` is given, the write carries the ETag of that read, so a concurrent change can return a conflict.
+
 Check capabilities before mutations. Preserve explicit scopes, ETags, operation IDs, and preview support when adapting update/delete clients. Test real writes only after verifying isolated data and disabled invitations/notifications.
 
 ### Cache storage and authorization
