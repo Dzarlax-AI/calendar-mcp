@@ -153,7 +153,7 @@ Cancelled instances are not discarded when the selected view requires them. Inst
 ### 7.2 Mutation Scopes
 
 - `series` mutates the recurring parent.
-- `single` mutates or cancels one provider instance and creates an exception where required.
+- `single` mutates or cancels one provider instance and creates an exception where required. A recurring parent ID is rejected before any provider write.
 - `following` splits a series at `effective_from`.
 
 Changing between all-day and timed representations requires both boundaries. A partial mutation cannot leave mixed date and date-time boundaries. The resulting start must precede the resulting end after merging the patch with the current event.

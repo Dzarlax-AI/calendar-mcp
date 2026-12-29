@@ -159,7 +159,7 @@ func TestMicrosoftUpdatePreservesExistingHTMLDescriptionFormat(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method {
 		case http.MethodGet:
-			_, _ = io.WriteString(w, `{"id":"event","body":{"content":"<p>Agenda</p>","contentType":"html"},"start":{"dateTime":"2026-08-10T09:00:00","timeZone":"UTC"},"end":{"dateTime":"2026-08-10T10:00:00","timeZone":"UTC"}}`)
+			_, _ = io.WriteString(w, `{"id":"event","type":"singleInstance","body":{"content":"<p>Agenda</p>","contentType":"html"},"start":{"dateTime":"2026-08-10T09:00:00","timeZone":"UTC"},"end":{"dateTime":"2026-08-10T10:00:00","timeZone":"UTC"}}`)
 		case http.MethodPatch:
 			var patch struct {
 				Body graphBody `json:"body"`

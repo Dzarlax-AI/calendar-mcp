@@ -336,6 +336,11 @@ func TestFromGmailPatchRejectsImmutableFields(t *testing.T) {
 
 func TestDeleteEventV2UsesNotificationPolicyAndETag(t *testing.T) {
 	provider, closeServer := testProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"event","etag":"newer"}`)
+			return
+		}
 		if r.Method != http.MethodDelete {
 			t.Errorf("method = %s, want DELETE", r.Method)
 		}

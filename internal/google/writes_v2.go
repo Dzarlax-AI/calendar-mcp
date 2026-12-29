@@ -51,6 +51,21 @@ func validateGoogleSyncOwnership(event *gcal.Event, marker *calendar.SyncMarker,
 	return nil
 }
 
+// validateGoogleSingleTarget refuses a single-scope write whose event ID names
+// a recurring series: Google would apply it to every occurrence. Safe sync does
+// not need it because validateGoogleNoAttendeeTarget already refuses series.
+func validateGoogleSingleTarget(event *gcal.Event) error {
+	if event != nil && len(event.Recurrence) != 0 {
+		return invalidGoogleArgument(calendar.ErrSingleScopeOnSeries)
+	}
+	// Google guarantees only the ID on a deleted event, so a cancelled event
+	// without a parent may be a former series.
+	if event == nil || event.Id == "" || event.Status == "cancelled" && event.RecurringEventId == "" {
+		return invalidGoogleArgument(calendar.ErrSingleScopeUnknownTarget)
+	}
+	return nil
+}
+
 func (p *Provider) CreateEventV2(ctx context.Context, request calendar.CreateEventRequestV2) (*calendar.EventV2, error) {
 	if request.RequireNoAttendees && (request.Notifications != calendar.NotificationsNone || len(request.Event.Attendees) != 0 || len(request.Event.Recurrence) != 0 || request.Event.Conference != nil) {
 		return nil, calendar.DefinitiveNoDispatch(unsupportedGoogle("safe sync requires a standalone event without attendees or conferencing"))
@@ -117,6 +132,11 @@ func (p *Provider) UpdateEventV2(ctx context.Context, request calendar.UpdateEve
 			return nil, calendar.DefinitiveNoDispatch(err)
 		}
 		request.ExpectedETag = etag
+	} else if request.Scope == calendar.ScopeSingle {
+		// The write below falls back to this read's ETag for If-Match.
+		if err := validateGoogleSingleTarget(existing); err != nil {
+			return nil, calendar.DefinitiveNoDispatch(err)
+		}
 	}
 	if request.Patch.MirrorMeeting != nil {
 		if !request.RequireNoAttendees || request.ExpectedSyncMarker == nil || request.Notifications != calendar.NotificationsNone {
@@ -218,6 +238,18 @@ func (p *Provider) DeleteEventV2(ctx context.Context, request calendar.DeleteEve
 			return nil, calendar.DefinitiveNoDispatch(err)
 		}
 		request.ExpectedETag = etag
+	} else if request.Scope == calendar.ScopeSingle {
+		existing, err := p.svc.Events.Get(request.Ref.CalendarID, request.Ref.EventID).Context(ctx).Do()
+		if err != nil {
+			return nil, calendar.DefinitiveNoDispatch(err)
+		}
+		if err := validateGoogleSingleTarget(existing); err != nil {
+			return nil, calendar.DefinitiveNoDispatch(err)
+		}
+		// Bind the delete to the version whose type was just checked.
+		if request.ExpectedETag == "" {
+			request.ExpectedETag = existing.Etag
+		}
 	}
 	call := p.svc.Events.Delete(request.Ref.CalendarID, request.Ref.EventID).SendUpdates(sendUpdates)
 	if request.ExpectedETag != "" {

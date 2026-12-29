@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -244,10 +245,35 @@ func (p *Provider) validateGraphPageURL(value string) error {
 }
 
 func (p *Provider) GetEventV2(ctx context.Context, ref calendar.EventRef) (*calendar.EventV2, error) {
+	return p.getEventForScope(ctx, ref, "")
+}
+
+// validateGraphSingleTarget refuses a single-scope write whose event ID names
+// a series master: Graph would apply it to every occurrence.
+func validateGraphSingleTarget(event *graphEvent) error {
+	if event.Type == "seriesMaster" || event.Recurrence != nil {
+		return invalidMicrosoft(calendar.ErrSingleScopeOnSeries)
+	}
+	switch event.Type {
+	case "singleInstance", "occurrence", "exception":
+		return nil
+	default:
+		return invalidMicrosoft(calendar.ErrSingleScopeUnknownTarget)
+	}
+}
+
+// getEventForScope reads an event and, for single scope, checks the raw Graph
+// type before it is normalized away.
+func (p *Provider) getEventForScope(ctx context.Context, ref calendar.EventRef, scope calendar.MutationScope) (*calendar.EventV2, error) {
 	path := fmt.Sprintf("/me/calendars/%s/events/%s", url.PathEscape(ref.CalendarID), url.PathEscape(ref.EventID))
 	var event graphEvent
 	if err := p.getWithParamsAndHeaders(ctx, path, nil, http.Header{"Prefer": {`outlook.timezone="UTC"`, `outlook.body-content-type="html"`}}, &event); err != nil {
 		return nil, err
+	}
+	if scope == calendar.ScopeSingle {
+		if err := validateGraphSingleTarget(&event); err != nil {
+			return nil, err
+		}
 	}
 	result, err := event.toEventV2(ref.CalendarID)
 	if err != nil {
@@ -337,9 +363,13 @@ func (p *Provider) UpdateEventV2(ctx context.Context, request calendar.UpdateEve
 	if request.Patch.Attendees.Present && request.Notifications != calendar.NotificationsAll {
 		return nil, calendar.DefinitiveNoDispatch(unsupportedMicrosoft("Microsoft attendee changes require notification_policy=all"))
 	}
-	existing, err := p.GetEventV2(ctx, request.Ref)
+	existing, err := p.getEventForScope(ctx, request.Ref, request.Scope)
 	if err != nil {
 		return nil, calendar.DefinitiveNoDispatch(err)
+	}
+	if request.Scope == calendar.ScopeSingle && request.ExpectedETag == "" {
+		// Bind the write to the version whose type was just checked.
+		request.ExpectedETag = existing.ETag
 	}
 	if request.Notifications == calendar.NotificationsNone && len(existing.Attendees) > 0 {
 		return nil, calendar.DefinitiveNoDispatch(unsupportedMicrosoft("Microsoft cannot suppress update messages for events with attendees; use notification_policy=all"))
@@ -445,13 +475,17 @@ func (p *Provider) DeleteEventV2(ctx context.Context, request calendar.DeleteEve
 	if request.Scope == calendar.ScopeFollowing {
 		return nil, calendar.DefinitiveNoDispatch(unsupportedMicrosoft("following mutations are not supported by the Microsoft V2 adapter"))
 	}
-	if request.Notifications == calendar.NotificationsNone {
-		event, err := p.GetEventV2(ctx, request.Ref)
+	if request.Scope == calendar.ScopeSingle || request.Notifications == calendar.NotificationsNone {
+		event, err := p.getEventForScope(ctx, request.Ref, request.Scope)
 		if err != nil {
 			return nil, calendar.DefinitiveNoDispatch(err)
 		}
-		if len(event.Attendees) > 0 {
+		if request.Notifications == calendar.NotificationsNone && len(event.Attendees) > 0 {
 			return nil, calendar.DefinitiveNoDispatch(unsupportedMicrosoft("Microsoft cannot suppress cancellation messages; use notification_policy=all"))
+		}
+		if request.Scope == calendar.ScopeSingle && request.ExpectedETag == "" {
+			// Bind the delete to the version whose type was just checked.
+			request.ExpectedETag = event.ETag
 		}
 	}
 	path := fmt.Sprintf("/me/calendars/%s/events/%s", url.PathEscape(request.Ref.CalendarID), url.PathEscape(request.Ref.EventID))
@@ -691,8 +725,18 @@ func (p *Provider) doJSONWithETag(ctx context.Context, method, path string, body
 	if etag != "" {
 		req.Header.Set("If-Match", etag)
 	}
-	return p.do(req, out)
+	return rejectedPrecondition(p.do(req, out))
 }
+
+// rejectedPrecondition marks a failed If-Match as definitively not applied, so
+// a lost race does not park the dispatch reservation as an unknown outcome.
+func rejectedPrecondition(err error) error {
+	if errors.Is(err, errGraphPreconditionFailed) {
+		return calendar.DefinitiveNoDispatch(err)
+	}
+	return err
+}
+
 func (p *Provider) deleteWithETag(ctx context.Context, path, etag string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, p.baseURL+path, nil)
 	if err != nil {
@@ -701,7 +745,7 @@ func (p *Provider) deleteWithETag(ctx context.Context, path, etag string) error 
 	if etag != "" {
 		req.Header.Set("If-Match", etag)
 	}
-	return p.do(req, nil)
+	return rejectedPrecondition(p.do(req, nil))
 }
 func invalidMicrosoft(err error) *calendar.APIError {
 	return &calendar.APIError{Code: calendar.ErrorInvalidArgument, Message: err.Error(), Provider: "microsoft", Cause: err}

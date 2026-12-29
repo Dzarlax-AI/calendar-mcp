@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -337,7 +338,15 @@ func (p *Provider) do(req *http.Request, out any) error {
 	return nil
 }
 
+// errGraphPreconditionFailed separates a refused If-Match (412) from other
+// conflicts that share calendar.ErrorConflict.
+var errGraphPreconditionFailed = errors.New("Graph precondition failed")
+
 func graphAPIError(status int, body []byte) error {
+	var cause error
+	if status == http.StatusPreconditionFailed {
+		cause = errGraphPreconditionFailed
+	}
 	code := calendar.ErrorProviderUnavailable
 	retryable := status >= 500
 	switch status {
@@ -352,7 +361,7 @@ func graphAPIError(status int, body []byte) error {
 	case http.StatusTooManyRequests:
 		code, retryable = calendar.ErrorRateLimited, true
 	}
-	return &calendar.APIError{Code: code, Message: fmt.Sprintf("Graph API %d: %s", status, body), Provider: "microsoft", Retryable: retryable}
+	return &calendar.APIError{Code: code, Message: fmt.Sprintf("Graph API %d: %s", status, body), Provider: "microsoft", Retryable: retryable, Cause: cause}
 }
 
 // Graph API types
